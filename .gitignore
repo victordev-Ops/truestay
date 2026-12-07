@@ -18,3 +18,4 @@ ios/Pods/
 ios/build/
 supabase/.temp/
 supabase/.branches/
+apps/web/tsconfig.tsbuildinfo
