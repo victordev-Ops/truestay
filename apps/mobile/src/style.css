@@ -1,0 +1,87 @@
+@import "@truestay/design-system/tokens.css";
+
+* {
+  box-sizing: border-box;
+}
+
+html {
+  font-family: var(--ts-font-sans);
+  background: var(--ts-background);
+}
+
+body {
+  margin: 0;
+  color: var(--ts-foreground);
+}
+
+button,
+input {
+  font: inherit;
+}
+
+.mobile-home {
+  min-height: 100vh;
+  padding: env(safe-area-inset-top) 20px env(safe-area-inset-bottom);
+}
+
+.mobile-home header {
+  height: 64px;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+}
+
+.mobile-logo {
+  color: var(--ts-foreground);
+  font-size: 24px;
+  font-weight: 800;
+  text-decoration: none;
+}
+
+.menu-button {
+  border: 0;
+  background: transparent;
+  font-size: 24px;
+}
+
+.mobile-hero {
+  max-width: 520px;
+  margin: 75px auto 0;
+}
+
+.eyebrow {
+  color: var(--ts-primary);
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: 1.5px;
+}
+
+.mobile-hero h1 {
+  font-size: clamp(34px, 9vw, 48px);
+  line-height: 1.12;
+  letter-spacing: -1.5px;
+}
+
+.mobile-hero p:not(.eyebrow) {
+  color: var(--ts-muted);
+  line-height: 1.7;
+}
+
+.mobile-hero input {
+  width: 100%;
+  margin-top: 22px;
+  padding: 16px;
+  border: 1px solid var(--ts-border);
+  border-radius: var(--ts-radius-md);
+}
+
+.search-button {
+  width: 100%;
+  margin-top: 12px;
+  padding: 16px;
+  border: 0;
+  border-radius: var(--ts-radius-md);
+  background: var(--ts-primary);
+  color: white;
+  font-weight: 600;
+}

@@ -1,0 +1,7 @@
+<?xml version='1.0' encoding='utf-8'?>
+<resources>
+    <string name="app_name">TrueStay</string>
+    <string name="title_activity_main">TrueStay</string>
+    <string name="package_name">com.truestay.app</string>
+    <string name="custom_url_scheme">com.truestay.app</string>
+</resources>

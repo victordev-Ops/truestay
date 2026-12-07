@@ -1,0 +1,31 @@
+:root {
+  /* Typography */
+  --ts-font-sans: "Roboto", Arial, Helvetica, sans-serif;
+
+  /* Brand colors - initial palette */
+  --ts-primary: #2563eb;
+  --ts-primary-hover: #1d4ed8;
+  --ts-background: #ffffff;
+  --ts-surface: #f8fafc;
+  --ts-foreground: #171717;
+  --ts-muted: #666666;
+  --ts-border: #e5e7eb;
+  --ts-success: #15803d;
+  --ts-danger: #dc2626;
+
+  /* Spacing */
+  --ts-space-1: 4px;
+  --ts-space-2: 8px;
+  --ts-space-3: 12px;
+  --ts-space-4: 16px;
+  --ts-space-6: 24px;
+  --ts-space-8: 32px;
+
+  /* Corners */
+  --ts-radius-sm: 6px;
+  --ts-radius-md: 10px;
+  --ts-radius-lg: 16px;
+
+  /* Shadows */
+  --ts-shadow-card: 0 4px 20px rgba(0, 0, 0, 0.06);
+}
