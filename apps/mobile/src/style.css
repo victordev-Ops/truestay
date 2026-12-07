@@ -85,3 +85,18 @@ input {
   color: white;
   font-weight: 600;
 }
+
+.mobile-status { color: var(--ts-muted); font-size: 12px; }
+.mobile-listings { max-width: 620px; margin: 48px auto 40px; }
+.mobile-listings h2 { font-size: 22px; }
+.mobile-feed-message { padding: 14px; border: 1px solid var(--ts-border); border-radius: var(--ts-radius-md); color: var(--ts-muted); font-size: 14px; }
+.mobile-feed-error { color: #b42318; }
+.mobile-property-list { display: grid; gap: 16px; }
+.mobile-property-card { overflow: hidden; border: 1px solid var(--ts-border); border-radius: var(--ts-radius-md); background: white; }
+.mobile-property-placeholder { min-height: 130px; display: grid; place-items: center; background: #eef3fb; color: #64748b; font-weight: 800; }
+.mobile-property-content { padding: 14px; }
+.mobile-property-content h3 { margin: 6px 0; font-size: 18px; }
+.mobile-property-location, .mobile-property-meta { color: var(--ts-muted); font-size: 12px; }
+.mobile-property-description { color: var(--ts-muted); font-size: 13px; line-height: 1.5; }
+.mobile-property-content strong { display: block; margin-top: 12px; }
+.mobile-property-content span { color: #475569; font-size: 11px; }

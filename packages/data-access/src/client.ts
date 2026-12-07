@@ -23,7 +23,7 @@ export type PropertyContact =
 
 export interface SupabaseEnv {
   url: string;
-  anonKey: string;
+  publishableKey: string;
 }
 
 export interface AsyncStorageAdapter {
@@ -33,8 +33,8 @@ export interface AsyncStorageAdapter {
 }
 
 function assertEnv(env: SupabaseEnv): void {
-  if (!env.url || !env.anonKey) {
-    throw new Error("Supabase URL and anon key are required.");
+  if (!env.url || !env.publishableKey) {
+    throw new Error("Supabase URL and publishable key are required.");
   }
 }
 
@@ -49,7 +49,7 @@ export function createWebBrowserClient(
   assertEnv(env);
   return createSupabaseBrowserClient<Database>(
     env.url,
-    env.anonKey,
+    env.publishableKey,
     cookies ? { cookies } : undefined,
   );
 }
@@ -63,7 +63,7 @@ export function createWebServerClient(
   cookies: CookieMethodsServer,
 ): TrueStaySupabaseClient {
   assertEnv(env);
-  return createSupabaseServerClient<Database>(env.url, env.anonKey, {
+  return createSupabaseServerClient<Database>(env.url, env.publishableKey, {
     cookies,
   });
 }
@@ -77,7 +77,7 @@ export function createMobileClient(
   storage?: AsyncStorageAdapter,
 ): TrueStaySupabaseClient {
   assertEnv(env);
-  return createSupabaseClient<Database>(env.url, env.anonKey, {
+  return createSupabaseClient<Database>(env.url, env.publishableKey, {
     auth: {
       persistSession: true,
       autoRefreshToken: true,

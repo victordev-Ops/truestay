@@ -12,6 +12,7 @@
   "dependencies": {
     "@capacitor/android": "^8.0.0",
     "@capacitor/core": "^8.0.0",
+    "@truestay/data-access": "workspace:*",
     "@truestay/design-system": "workspace:*",
     "react": "^19.0.0",
     "react-dom": "^19.0.0"

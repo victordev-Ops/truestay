@@ -10,6 +10,7 @@
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
+    "@truestay/data-access": "workspace:*",
     "@truestay/design-system": "workspace:*",
     "next": "^16.1.0",
     "react": "^19.2.0",

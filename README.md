@@ -79,7 +79,7 @@ A workspace command may report that a task is not configured for a package that 
 
 ## Development status
 
-The initial web and mobile production builds have been verified in the local development environment. The Supabase backend, payment integrations, verification providers, and production deployment are not yet implemented.
+The initial Supabase database slice is applied to the hosted project. The web and mobile clients now include a public-property feed integration that reads the RLS-protected public views when publishable-key environment variables are configured. Authentication screens, listing creation workflows, media delivery UI, payments, verification providers, and production deployment remain separate implementation tasks.
 
 ## Important
 
