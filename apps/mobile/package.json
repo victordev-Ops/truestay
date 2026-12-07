@@ -11,6 +11,7 @@
   },
   "dependencies": {
     "@capacitor/android": "^8.0.0",
+    "@capacitor/app": "^8.1.2",
     "@capacitor/core": "^8.0.0",
     "@truestay/data-access": "workspace:*",
     "@truestay/design-system": "workspace:*",

@@ -1,0 +1,102 @@
+@import "@truestay/design-system/tokens.css";
+
+* {
+  box-sizing: border-box;
+}
+
+html {
+  font-family: var(--ts-font-sans);
+  background: var(--ts-background);
+}
+
+body {
+  margin: 0;
+  color: var(--ts-foreground);
+}
+
+button,
+input {
+  font: inherit;
+}
+
+.mobile-home {
+  min-height: 100vh;
+  padding: env(safe-area-inset-top) 20px env(safe-area-inset-bottom);
+}
+
+.mobile-home header {
+  height: 64px;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+}
+
+.mobile-logo {
+  color: var(--ts-foreground);
+  font-size: 24px;
+  font-weight: 800;
+  text-decoration: none;
+}
+
+.menu-button {
+  border: 0;
+  background: transparent;
+  font-size: 24px;
+}
+
+.mobile-hero {
+  max-width: 520px;
+  margin: 75px auto 0;
+}
+
+.eyebrow {
+  color: var(--ts-primary);
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: 1.5px;
+}
+
+.mobile-hero h1 {
+  font-size: clamp(34px, 9vw, 48px);
+  line-height: 1.12;
+  letter-spacing: -1.5px;
+}
+
+.mobile-hero p:not(.eyebrow) {
+  color: var(--ts-muted);
+  line-height: 1.7;
+}
+
+.mobile-hero input {
+  width: 100%;
+  margin-top: 22px;
+  padding: 16px;
+  border: 1px solid var(--ts-border);
+  border-radius: var(--ts-radius-md);
+}
+
+.search-button {
+  width: 100%;
+  margin-top: 12px;
+  padding: 16px;
+  border: 0;
+  border-radius: var(--ts-radius-md);
+  background: var(--ts-primary);
+  color: white;
+  font-weight: 600;
+}
+
+.mobile-status { color: var(--ts-muted); font-size: 12px; }
+.mobile-listings { max-width: 620px; margin: 48px auto 40px; }
+.mobile-listings h2 { font-size: 22px; }
+.mobile-feed-message { padding: 14px; border: 1px solid var(--ts-border); border-radius: var(--ts-radius-md); color: var(--ts-muted); font-size: 14px; }
+.mobile-feed-error { color: #b42318; }
+.mobile-property-list { display: grid; gap: 16px; }
+.mobile-property-card { overflow: hidden; border: 1px solid var(--ts-border); border-radius: var(--ts-radius-md); background: white; }
+.mobile-property-placeholder { min-height: 130px; display: grid; place-items: center; background: #eef3fb; color: #64748b; font-weight: 800; }
+.mobile-property-content { padding: 14px; }
+.mobile-property-content h3 { margin: 6px 0; font-size: 18px; }
+.mobile-property-location, .mobile-property-meta { color: var(--ts-muted); font-size: 12px; }
+.mobile-property-description { color: var(--ts-muted); font-size: 13px; line-height: 1.5; }
+.mobile-property-content strong { display: block; margin-top: 12px; }
+.mobile-property-content span { color: #475569; font-size: 11px; }

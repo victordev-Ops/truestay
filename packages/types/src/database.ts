@@ -17,6 +17,8 @@ export type Database = {
           id: string;
           full_name: string;
           avatar_path: string | null;
+          primary_role: Database["public"]["Enums"]["app_role"] | null;
+          active_role: Database["public"]["Enums"]["app_role"] | null;
           created_at: string;
           updated_at: string;
         };
@@ -24,6 +26,8 @@ export type Database = {
           id: string;
           full_name?: string;
           avatar_path?: string | null;
+          primary_role?: Database["public"]["Enums"]["app_role"] | null;
+          active_role?: Database["public"]["Enums"]["app_role"] | null;
           created_at?: string;
           updated_at?: string;
         };
@@ -31,6 +35,8 @@ export type Database = {
           id?: string;
           full_name?: string;
           avatar_path?: string | null;
+          primary_role?: Database["public"]["Enums"]["app_role"] | null;
+          active_role?: Database["public"]["Enums"]["app_role"] | null;
           created_at?: string;
           updated_at?: string;
         };
@@ -544,6 +550,10 @@ export type Database = {
       };
     };
     Functions: {
+      complete_role_onboarding: { Args: { _role: Database["public"]["Enums"]["app_role"] }; Returns: undefined; };
+      request_additional_role: { Args: { _role: Database["public"]["Enums"]["app_role"] }; Returns: undefined; };
+      switch_active_role: { Args: { _role: Database["public"]["Enums"]["app_role"] }; Returns: undefined; };
+      admin_review_role_verification: { Args: { _user_id: string; _role: Database["public"]["Enums"]["app_role"]; _verification_type: Database["public"]["Enums"]["verification_type"]; _status: Database["public"]["Enums"]["verification_status"]; _rejection_reason?: string | null }; Returns: undefined; };
       has_role: {
         Args: {
           _user_id: string;

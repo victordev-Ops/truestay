@@ -72,7 +72,7 @@ export default function Home() {
           <a href="#buy">Buy</a>
           <a href="#listings">Explore</a>
         </nav>
-        <span className="login">Property marketplace</span>
+        <div className="home-auth-links"><a href="/login">Sign in</a><a className="home-signup" href="/signup">Create account</a></div>
       </header>
 
       <section className="hero">
