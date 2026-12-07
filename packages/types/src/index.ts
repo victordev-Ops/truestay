@@ -1,4 +1,7 @@
-// TrueStay shared application types
+// TrueStay shared application types.
+// Database row types live in ./database.ts and are generated from the schema.
+
+export type { Database, Json } from "./database";
 
 export type UserRole =
   | "tenant"
@@ -13,14 +16,31 @@ export type VerificationStatus =
   | "verified"
   | "rejected";
 
+export type VerificationType = "identity" | "agent";
+
 export interface UserProfile {
   id: string;
   fullName: string;
-  email: string | null;
+  avatarPath: string | null;
+  roles: UserRole[];
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface ProfilePrivate {
+  userId: string;
   phoneNumber: string | null;
-  role: UserRole;
-  avatarUrl: string | null;
-  identityStatus: VerificationStatus;
+  contactEmail: string | null;
+}
+
+export type OwnershipPartyType = "individual" | "organisation";
+
+export interface OwnershipParty {
+  id: string;
+  userId: string | null;
+  partyType: OwnershipPartyType;
+  displayName: string;
+  legalName: string | null;
   createdAt: string;
   updatedAt: string;
 }
@@ -47,46 +67,125 @@ export type PropertyStatus =
 
 export interface Property {
   id: string;
-  ownerId: string;
-  listedById: string;
+  slug: string;
+  createdByUserId: string;
+  ownerPartyId: string;
   title: string;
   description: string;
   purpose: PropertyPurpose;
   propertyType: PropertyType;
-  price: number;
-  currency: "NGN";
+  priceMinor: number;
+  currency: string;
   bedrooms: number | null;
   bathrooms: number | null;
   toilets: number | null;
-  address: string;
-  city: string;
   state: string;
-  latitude: number | null;
-  longitude: number | null;
+  city: string;
+  area: string | null;
   status: PropertyStatus;
+  publishedAt: string | null;
   createdAt: string;
   updatedAt: string;
 }
 
-export interface PropertyMedia {
-  id: string;
+export interface PropertyPrivateDetails {
   propertyId: string;
-  url: string;
-  mediaType: "image" | "video";
-  position: number;
-  createdAt: string;
+  exactAddress: string;
+  latitude: number | null;
+  longitude: number | null;
+  contactName: string | null;
+  contactPhone: string | null;
+  contactEmail: string | null;
+  accessNotes: string | null;
 }
 
-export interface PropertyVerification {
+export type RepresentativeRole =
+  | "agent"
+  | "manager"
+  | "landlord_representative"
+  | "other";
+
+export type RepresentativeStatus = "pending" | "active" | "revoked";
+
+export interface PropertyRepresentative {
   id: string;
   propertyId: string;
-  submittedById: string;
-  identityStatus: VerificationStatus;
-  authorizationStatus: VerificationStatus;
-  reviewedById: string | null;
+  userId: string;
+  representativeRole: RepresentativeRole;
+  status: RepresentativeStatus;
+  authorizedByPartyId: string | null;
+  createdBy: string;
+  createdAt: string;
+  updatedAt: string;
+  revokedAt: string | null;
+}
+
+export type AuthorizationMethod =
+  | "landlord_authorization"
+  | "ownership_document"
+  | "management_agreement"
+  | "other";
+
+export type AuthorizationStatus =
+  | "unverified"
+  | "pending"
+  | "verified"
+  | "rejected";
+
+export interface PropertyAuthorization {
+  id: string;
+  propertyId: string;
+  ownershipPartyId: string;
+  representativeUserId: string | null;
+  method: AuthorizationMethod;
+  status: AuthorizationStatus;
+  submittedBy: string;
+  reviewedBy: string | null;
   reviewedAt: string | null;
   rejectionReason: string | null;
   createdAt: string;
+  updatedAt: string;
+}
+
+export type MediaType = "image" | "video";
+export type MediaStatus = "pending" | "approved" | "rejected";
+
+export interface PropertyMedia {
+  id: string;
+  propertyId: string;
+  storagePath: string;
+  mediaType: MediaType;
+  mimeType: string;
+  width: number | null;
+  height: number | null;
+  position: number;
+  altText: string | null;
+  status: MediaStatus;
+  createdBy: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface Amenity {
+  id: string;
+  slug: string;
+  name: string;
+  category: string | null;
+}
+
+export interface IdentityVerification {
+  id: string;
+  userId: string;
+  verificationType: VerificationType;
+  status: VerificationStatus;
+  provider: string | null;
+  providerReference: string | null;
+  submittedAt: string | null;
+  reviewedBy: string | null;
+  reviewedAt: string | null;
+  rejectionReason: string | null;
+  createdAt: string;
+  updatedAt: string;
 }
 
 export type InspectionStatus =
@@ -102,31 +201,39 @@ export interface Inspection {
   id: string;
   propertyId: string;
   tenantId: string;
-  agentId: string;
+  assignedRepresentativeUserId: string | null;
   scheduledAt: string;
-  inspectionFee: number;
-  platformFee: number;
-  currency: "NGN";
+  inspectionFeeMinor: number;
+  platformFeeMinor: number;
+  totalMinor: number;
+  currency: string;
   status: InspectionStatus;
-  qrToken: string | null;
+  qrTokenHash: string | null;
+  qrExpiresAt: string | null;
+  qrUsedAt: string | null;
   confirmedAt: string | null;
+  completedAt: string | null;
   createdAt: string;
   updatedAt: string;
 }
 
 export type PaymentStatus =
+  | "initiated"
   | "pending"
-  | "processing"
-  | "successful"
+  | "paid"
   | "failed"
   | "refunded"
-  | "disputed";
+  | "partially_refunded"
+  | "disputed"
+  | "cancelled";
 
 export type PaymentPurpose =
   | "property_unlock"
   | "inspection"
+  | "agent_verification"
   | "rent"
-  | "verification";
+  | "bill"
+  | "artisan_service";
 
 export interface PaymentTransaction {
   id: string;
@@ -134,11 +241,14 @@ export interface PaymentTransaction {
   propertyId: string | null;
   inspectionId: string | null;
   purpose: PaymentPurpose;
-  amount: number;
-  platformFee: number;
-  currency: "NGN";
+  amountMinor: number;
+  platformFeeMinor: number;
+  providerFeeMinor: number;
+  currency: string;
   status: PaymentStatus;
+  provider: string | null;
   providerReference: string | null;
+  idempotencyKey: string | null;
   createdAt: string;
   updatedAt: string;
 }

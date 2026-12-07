@@ -1,0 +1,2 @@
+-- Local development seed data only.
+-- Do not add production users, credentials, or personal data here.

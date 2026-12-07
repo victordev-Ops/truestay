@@ -16,3 +16,5 @@ android/.gradle/
 android/app/build/
 ios/Pods/
 ios/build/
+supabase/.temp/
+supabase/.branches/

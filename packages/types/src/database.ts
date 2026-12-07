@@ -1,0 +1,671 @@
+// Database types for the first approved implementation slice.
+// Regenerate this file from the hosted schema after migrations are applied.
+
+export type Json =
+  | string
+  | number
+  | boolean
+  | null
+  | { [key: string]: Json | undefined }
+  | Json[];
+
+export type Database = {
+  public: {
+    Tables: {
+      profiles: {
+        Row: {
+          id: string;
+          full_name: string;
+          avatar_path: string | null;
+          created_at: string;
+          updated_at: string;
+        };
+        Insert: {
+          id: string;
+          full_name?: string;
+          avatar_path?: string | null;
+          created_at?: string;
+          updated_at?: string;
+        };
+        Update: {
+          id?: string;
+          full_name?: string;
+          avatar_path?: string | null;
+          created_at?: string;
+          updated_at?: string;
+        };
+        Relationships: [];
+      };
+      profile_private: {
+        Row: {
+          user_id: string;
+          phone_number: string | null;
+          contact_email: string | null;
+          created_at: string;
+          updated_at: string;
+        };
+        Insert: {
+          user_id: string;
+          phone_number?: string | null;
+          contact_email?: string | null;
+          created_at?: string;
+          updated_at?: string;
+        };
+        Update: {
+          user_id?: string;
+          phone_number?: string | null;
+          contact_email?: string | null;
+          created_at?: string;
+          updated_at?: string;
+        };
+        Relationships: [];
+      };
+      user_roles: {
+        Row: {
+          user_id: string;
+          role: Database["public"]["Enums"]["app_role"];
+          granted_at: string;
+          granted_by: string | null;
+        };
+        Insert: {
+          user_id: string;
+          role: Database["public"]["Enums"]["app_role"];
+          granted_at?: string;
+          granted_by?: string | null;
+        };
+        Update: {
+          user_id?: string;
+          role?: Database["public"]["Enums"]["app_role"];
+          granted_at?: string;
+          granted_by?: string | null;
+        };
+        Relationships: [];
+      };
+      audit_logs: {
+        Row: {
+          id: number;
+          actor_user_id: string | null;
+          action: string;
+          entity_type: string;
+          entity_id: string | null;
+          before_data: Json | null;
+          after_data: Json | null;
+          metadata: Json;
+          created_at: string;
+        };
+        Insert: {
+          id?: number;
+          actor_user_id?: string | null;
+          action: string;
+          entity_type: string;
+          entity_id?: string | null;
+          before_data?: Json | null;
+          after_data?: Json | null;
+          metadata?: Json;
+          created_at?: string;
+        };
+        Update: {
+          id?: number;
+          actor_user_id?: string | null;
+          action?: string;
+          entity_type?: string;
+          entity_id?: string | null;
+          before_data?: Json | null;
+          after_data?: Json | null;
+          metadata?: Json;
+          created_at?: string;
+        };
+        Relationships: [];
+      };
+      ownership_parties: {
+        Row: {
+          id: string;
+          user_id: string | null;
+          party_type: string;
+          display_name: string;
+          legal_name: string | null;
+          created_by: string;
+          created_at: string;
+          updated_at: string;
+        };
+        Insert: {
+          id?: string;
+          user_id?: string | null;
+          party_type: string;
+          display_name: string;
+          legal_name?: string | null;
+          created_by: string;
+          created_at?: string;
+          updated_at?: string;
+        };
+        Update: {
+          id?: string;
+          user_id?: string | null;
+          party_type?: string;
+          display_name?: string;
+          legal_name?: string | null;
+          created_by?: string;
+          created_at?: string;
+          updated_at?: string;
+        };
+        Relationships: [];
+      };
+      ownership_party_contacts: {
+        Row: {
+          party_id: string;
+          contact_name: string | null;
+          email: string | null;
+          phone: string | null;
+          created_at: string;
+          updated_at: string;
+        };
+        Insert: {
+          party_id: string;
+          contact_name?: string | null;
+          email?: string | null;
+          phone?: string | null;
+          created_at?: string;
+          updated_at?: string;
+        };
+        Update: {
+          party_id?: string;
+          contact_name?: string | null;
+          email?: string | null;
+          phone?: string | null;
+          created_at?: string;
+          updated_at?: string;
+        };
+        Relationships: [];
+      };
+      properties: {
+        Row: {
+          id: string;
+          slug: string;
+          created_by_user_id: string;
+          owner_party_id: string;
+          purpose: Database["public"]["Enums"]["property_purpose"];
+          property_type: Database["public"]["Enums"]["property_type"];
+          title: string;
+          description: string;
+          price_minor: number;
+          currency: string;
+          bedrooms: number | null;
+          bathrooms: number | null;
+          toilets: number | null;
+          state: string;
+          city: string;
+          area: string | null;
+          status: Database["public"]["Enums"]["property_status"];
+          published_at: string | null;
+          rejection_reason: string | null;
+          created_at: string;
+          updated_at: string;
+        };
+        Insert: {
+          id?: string;
+          slug: string;
+          created_by_user_id: string;
+          owner_party_id: string;
+          purpose: Database["public"]["Enums"]["property_purpose"];
+          property_type: Database["public"]["Enums"]["property_type"];
+          title: string;
+          description: string;
+          price_minor: number;
+          currency?: string;
+          bedrooms?: number | null;
+          bathrooms?: number | null;
+          toilets?: number | null;
+          state: string;
+          city: string;
+          area?: string | null;
+          status?: Database["public"]["Enums"]["property_status"];
+          published_at?: string | null;
+          rejection_reason?: string | null;
+          created_at?: string;
+          updated_at?: string;
+        };
+        Update: {
+          id?: string;
+          slug?: string;
+          created_by_user_id?: string;
+          owner_party_id?: string;
+          purpose?: Database["public"]["Enums"]["property_purpose"];
+          property_type?: Database["public"]["Enums"]["property_type"];
+          title?: string;
+          description?: string;
+          price_minor?: number;
+          currency?: string;
+          bedrooms?: number | null;
+          bathrooms?: number | null;
+          toilets?: number | null;
+          state?: string;
+          city?: string;
+          area?: string | null;
+          status?: Database["public"]["Enums"]["property_status"];
+          published_at?: string | null;
+          rejection_reason?: string | null;
+          created_at?: string;
+          updated_at?: string;
+        };
+        Relationships: [];
+      };
+      property_private_details: {
+        Row: {
+          property_id: string;
+          exact_address: string;
+          latitude: number | null;
+          longitude: number | null;
+          contact_name: string | null;
+          contact_phone: string | null;
+          contact_email: string | null;
+          access_notes: string | null;
+          created_at: string;
+          updated_at: string;
+        };
+        Insert: {
+          property_id: string;
+          exact_address: string;
+          latitude?: number | null;
+          longitude?: number | null;
+          contact_name?: string | null;
+          contact_phone?: string | null;
+          contact_email?: string | null;
+          access_notes?: string | null;
+          created_at?: string;
+          updated_at?: string;
+        };
+        Update: {
+          property_id?: string;
+          exact_address?: string;
+          latitude?: number | null;
+          longitude?: number | null;
+          contact_name?: string | null;
+          contact_phone?: string | null;
+          contact_email?: string | null;
+          access_notes?: string | null;
+          created_at?: string;
+          updated_at?: string;
+        };
+        Relationships: [];
+      };
+      property_representatives: {
+        Row: {
+          id: string;
+          property_id: string;
+          user_id: string;
+          representative_role: Database["public"]["Enums"]["representative_role"];
+          status: Database["public"]["Enums"]["representative_status"];
+          authorized_by_party_id: string | null;
+          created_by: string;
+          created_at: string;
+          updated_at: string;
+          revoked_at: string | null;
+        };
+        Insert: {
+          id?: string;
+          property_id: string;
+          user_id: string;
+          representative_role?: Database["public"]["Enums"]["representative_role"];
+          status?: Database["public"]["Enums"]["representative_status"];
+          authorized_by_party_id?: string | null;
+          created_by: string;
+          created_at?: string;
+          updated_at?: string;
+          revoked_at?: string | null;
+        };
+        Update: {
+          id?: string;
+          property_id?: string;
+          user_id?: string;
+          representative_role?: Database["public"]["Enums"]["representative_role"];
+          status?: Database["public"]["Enums"]["representative_status"];
+          authorized_by_party_id?: string | null;
+          created_by?: string;
+          created_at?: string;
+          updated_at?: string;
+          revoked_at?: string | null;
+        };
+        Relationships: [];
+      };
+      property_authorizations: {
+        Row: {
+          id: string;
+          property_id: string;
+          ownership_party_id: string;
+          representative_user_id: string | null;
+          method: Database["public"]["Enums"]["authorization_method"];
+          status: Database["public"]["Enums"]["authorization_status"];
+          submitted_by: string;
+          reviewed_by: string | null;
+          reviewed_at: string | null;
+          rejection_reason: string | null;
+          created_at: string;
+          updated_at: string;
+        };
+        Insert: {
+          id?: string;
+          property_id: string;
+          ownership_party_id: string;
+          representative_user_id?: string | null;
+          method: Database["public"]["Enums"]["authorization_method"];
+          status?: Database["public"]["Enums"]["authorization_status"];
+          submitted_by: string;
+          reviewed_by?: string | null;
+          reviewed_at?: string | null;
+          rejection_reason?: string | null;
+          created_at?: string;
+          updated_at?: string;
+        };
+        Update: {
+          id?: string;
+          property_id?: string;
+          ownership_party_id?: string;
+          representative_user_id?: string | null;
+          method?: Database["public"]["Enums"]["authorization_method"];
+          status?: Database["public"]["Enums"]["authorization_status"];
+          submitted_by?: string;
+          reviewed_by?: string | null;
+          reviewed_at?: string | null;
+          rejection_reason?: string | null;
+          created_at?: string;
+          updated_at?: string;
+        };
+        Relationships: [];
+      };
+      property_authorization_documents: {
+        Row: {
+          id: string;
+          authorization_id: string;
+          storage_path: string;
+          document_type: string;
+          uploaded_by: string | null;
+          created_at: string;
+        };
+        Insert: {
+          id?: string;
+          authorization_id: string;
+          storage_path: string;
+          document_type: string;
+          uploaded_by?: string | null;
+          created_at?: string;
+        };
+        Update: {
+          id?: string;
+          authorization_id?: string;
+          storage_path?: string;
+          document_type?: string;
+          uploaded_by?: string | null;
+          created_at?: string;
+        };
+        Relationships: [];
+      };
+      amenities: {
+        Row: {
+          id: string;
+          slug: string;
+          name: string;
+          category: string | null;
+          created_at: string;
+        };
+        Insert: {
+          id?: string;
+          slug: string;
+          name: string;
+          category?: string | null;
+          created_at?: string;
+        };
+        Update: {
+          id?: string;
+          slug?: string;
+          name?: string;
+          category?: string | null;
+          created_at?: string;
+        };
+        Relationships: [];
+      };
+      property_amenities: {
+        Row: {
+          property_id: string;
+          amenity_id: string;
+        };
+        Insert: {
+          property_id: string;
+          amenity_id: string;
+        };
+        Update: {
+          property_id?: string;
+          amenity_id?: string;
+        };
+        Relationships: [];
+      };
+      property_media: {
+        Row: {
+          id: string;
+          property_id: string;
+          storage_path: string;
+          media_type: Database["public"]["Enums"]["media_type"];
+          mime_type: string;
+          width: number | null;
+          height: number | null;
+          position: number;
+          alt_text: string | null;
+          status: Database["public"]["Enums"]["media_status"];
+          created_by: string | null;
+          created_at: string;
+          updated_at: string;
+        };
+        Insert: {
+          id?: string;
+          property_id: string;
+          storage_path: string;
+          media_type?: Database["public"]["Enums"]["media_type"];
+          mime_type: string;
+          width?: number | null;
+          height?: number | null;
+          position?: number;
+          alt_text?: string | null;
+          status?: Database["public"]["Enums"]["media_status"];
+          created_by?: string | null;
+          created_at?: string;
+          updated_at?: string;
+        };
+        Update: {
+          id?: string;
+          property_id?: string;
+          storage_path?: string;
+          media_type?: Database["public"]["Enums"]["media_type"];
+          mime_type?: string;
+          width?: number | null;
+          height?: number | null;
+          position?: number;
+          alt_text?: string | null;
+          status?: Database["public"]["Enums"]["media_status"];
+          created_by?: string | null;
+          created_at?: string;
+          updated_at?: string;
+        };
+        Relationships: [];
+      };
+    };
+    Views: {
+      public_profiles: {
+        Row: {
+          id: string;
+          full_name: string;
+          avatar_path: string | null;
+        };
+        Relationships: [];
+      };
+      public_properties: {
+        Row: {
+          id: string;
+          slug: string;
+          title: string;
+          description: string;
+          purpose: Database["public"]["Enums"]["property_purpose"];
+          property_type: Database["public"]["Enums"]["property_type"];
+          price_minor: number;
+          currency: string;
+          bedrooms: number | null;
+          bathrooms: number | null;
+          toilets: number | null;
+          state: string;
+          city: string;
+          area: string | null;
+          published_at: string | null;
+          created_at: string;
+          authorization_status: Database["public"]["Enums"]["authorization_status"];
+        };
+        Relationships: [];
+      };
+      public_property_media: {
+        Row: {
+          id: string;
+          property_id: string;
+          storage_path: string;
+          media_type: Database["public"]["Enums"]["media_type"];
+          mime_type: string;
+          width: number | null;
+          height: number | null;
+          position: number;
+          alt_text: string | null;
+        };
+        Relationships: [];
+      };
+      public_property_amenities: {
+        Row: {
+          property_id: string;
+          amenity_id: string;
+          slug: string;
+          name: string;
+          category: string | null;
+        };
+        Relationships: [];
+      };
+    };
+    Functions: {
+      has_role: {
+        Args: {
+          _user_id: string;
+          _role: Database["public"]["Enums"]["app_role"];
+        };
+        Returns: boolean;
+      };
+      is_admin: {
+        Args: {
+          _user_id: string;
+        };
+        Returns: boolean;
+      };
+      owns_property: {
+        Args: {
+          _property_id: string;
+          _user_id: string;
+        };
+        Returns: boolean;
+      };
+      is_active_representative: {
+        Args: {
+          _property_id: string;
+          _user_id: string;
+        };
+        Returns: boolean;
+      };
+      can_manage_property: {
+        Args: {
+          _property_id: string;
+          _user_id: string;
+        };
+        Returns: boolean;
+      };
+      can_view_property_private: {
+        Args: {
+          _property_id: string;
+          _user_id: string;
+        };
+        Returns: boolean;
+      };
+      is_property_published: {
+        Args: {
+          _property_id: string;
+        };
+        Returns: boolean;
+      };
+      get_property_contact: {
+        Args: {
+          _property_id: string;
+        };
+        Returns: {
+          exact_address: string;
+          latitude: number | null;
+          longitude: number | null;
+          contact_name: string | null;
+          contact_phone: string | null;
+          contact_email: string | null;
+          access_notes: string | null;
+        }[];
+      };
+      admin_set_user_role: {
+        Args: {
+          _user_id: string;
+          _role: Database["public"]["Enums"]["app_role"];
+          _grant: boolean;
+        };
+        Returns: undefined;
+      };
+      admin_moderate_property: {
+        Args: {
+          _property_id: string;
+          _status: Database["public"]["Enums"]["property_status"];
+          _reason?: string | null;
+        };
+        Returns: undefined;
+      };
+      admin_review_property_authorization: {
+        Args: {
+          _authorization_id: string;
+          _status: Database["public"]["Enums"]["authorization_status"];
+          _reason?: string | null;
+        };
+        Returns: undefined;
+      };
+    };
+    Enums: {
+      app_role: "tenant" | "agent" | "landlord" | "artisan" | "admin";
+      verification_status: "unverified" | "pending" | "verified" | "rejected";
+      verification_type: "identity" | "agent";
+      property_purpose: "rent" | "sale";
+      property_type:
+        | "apartment"
+        | "house"
+        | "duplex"
+        | "bungalow"
+        | "land"
+        | "commercial"
+        | "other";
+      property_status:
+        | "draft"
+        | "pending_review"
+        | "published"
+        | "rented"
+        | "sold"
+        | "rejected"
+        | "archived";
+      representative_role:
+        | "agent"
+        | "manager"
+        | "landlord_representative"
+        | "other";
+      representative_status: "pending" | "active" | "revoked";
+      authorization_method:
+        | "landlord_authorization"
+        | "ownership_document"
+        | "management_agreement"
+        | "other";
+      authorization_status: "unverified" | "pending" | "verified" | "rejected";
+      media_type: "image" | "video";
+      media_status: "pending" | "approved" | "rejected";
+    };
+    CompositeTypes: {};
+  };
+};
