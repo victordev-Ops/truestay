@@ -67,6 +67,17 @@ pnpm --filter @truestay/web build
 pnpm --filter @truestay/mobile build
 ```
 
+### Google sign-in setup
+
+The web and mobile auth screens include **Continue with Google** through Supabase Auth OAuth. The button needs backend/provider configuration before it can complete a sign-in:
+
+1. Create an OAuth client in Google Cloud Console.
+2. Add `https://<project-ref>.supabase.co/auth/v1/callback` as an authorized redirect URI.
+3. Enable the Google provider in Supabase (Authentication → Providers) with the client ID and client secret.
+4. Keep `http://localhost:3000/auth/callback`, `http://localhost:5173/auth/callback`, and `truestay://auth/callback` in the Supabase redirect allow list (the local values are already in `supabase/config.toml`). Add each deployed web origin’s `/auth/callback` before production use.
+
+Never commit Google client secrets or other provider credentials. Production provider configuration requires project-owner authorization.
+
 Run available workspace checks:
 
 ```bash

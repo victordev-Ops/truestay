@@ -79,12 +79,38 @@ export function createMobileClient(
   assertEnv(env);
   return createSupabaseClient<Database>(env.url, env.publishableKey, {
     auth: {
+      flowType: "pkce",
       persistSession: true,
       autoRefreshToken: true,
       detectSessionInUrl: false,
       storage,
     },
   });
+}
+
+/**
+ * Start a Google OAuth sign-in through Supabase Auth.
+ * Returns the provider URL when `skipBrowserRedirect` is true so native
+ * clients can open it in the system browser and receive the deep-link callback.
+ */
+export async function signInWithGoogle(
+  client: TrueStaySupabaseClient,
+  options: { redirectTo: string; skipBrowserRedirect?: boolean },
+): Promise<string | null> {
+  const { data, error } = await client.auth.signInWithOAuth({
+    provider: "google",
+    options: {
+      redirectTo: options.redirectTo,
+      skipBrowserRedirect: options.skipBrowserRedirect,
+      queryParams: { prompt: "select_account" },
+    },
+  });
+
+  if (error) {
+    throw error;
+  }
+
+  return data.url;
 }
 
 export async function listPublishedProperties(
