@@ -1,73 +1,1095 @@
 /// <reference types="vite/client" />
-import { useEffect,useMemo,useState,type FormEvent } from "react";
+import { useEffect, useMemo, useState, type FormEvent } from "react";
 import { App as CapacitorApp } from "@capacitor/app";
 import { Browser } from "@capacitor/browser";
 import { Capacitor } from "@capacitor/core";
-import { createMobileClient,listPublishedProperties,signInWithGoogle,type PublicProperty } from "@truestay/data-access";
-type Role="tenant"|"agent"|"landlord"|"artisan";type View="loading"|"home"|"login"|"signup"|"forgot"|"reset"|"onboarding";type Feed="loading"|"ready"|"empty"|"error"|"missing-config";type User={id:string;email?:string};
-const roles:{value:Role;title:string;description:string}[]=[{value:"tenant",title:"Find a home",description:"Search properties and arrange inspections."},{value:"agent",title:"I’m an agent",description:"Represent properties and connect with tenants."},{value:"landlord",title:"I’m a landlord",description:"Manage properties and rental activity."},{value:"artisan",title:"I’m an artisan",description:"Offer property-related services."}];
-function price(p:PublicProperty){return new Intl.NumberFormat("en-NG",{style:"currency",currency:(p.currency||"NGN").trim(),maximumFractionDigits:0}).format(Number(p.price_minor)/100);}
-function GoogleMark(){return <svg className="mobile-auth-google-mark" viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path fill="#4285F4" d="M23.49 12.27c0-.79-.07-1.54-.19-2.27H12v4.51h6.47a5.57 5.57 0 0 1-2.4 3.58v3h3.86c2.26-2.09 3.56-5.17 3.56-8.82Z"/><path fill="#34A853" d="M12 24c3.24 0 5.95-1.08 7.93-2.91l-3.86-3c-1.08.72-2.45 1.16-4.07 1.16-3.13 0-5.78-2.11-6.73-4.96H1.29v3.09A11.99 11.99 0 0 0 12 24Z"/><path fill="#FBBC05" d="M5.27 14.29A7.2 7.2 0 0 1 4.89 12c0-.8.14-1.57.38-2.29V6.62H1.29A11.99 11.99 0 0 0 0 12c0 1.94.46 3.77 1.29 5.38l3.98-3.09Z"/><path fill="#EA4335" d="M12 4.75c1.77 0 3.35.61 4.6 1.8l3.42-3.42C17.95 1.19 15.24 0 12 0A11.99 11.99 0 0 0 1.29 6.62l3.98 3.09C6.22 6.86 8.87 4.75 12 4.75Z"/></svg>;}
-export default function App(){
- const url=import.meta.env.VITE_SUPABASE_URL,key=import.meta.env.VITE_SUPABASE_PUBLISHABLE_KEY;const client=useMemo(()=>url&&key?createMobileClient({url,publishableKey:key}):null,[url,key]);
- const [view,setView]=useState<View>("loading"),[user,setUser]=useState<User|null>(null),[name,setName]=useState(""),[email,setEmail]=useState(""),[password,setPassword]=useState(""),[confirm,setConfirm]=useState(""),[role,setRole]=useState<Role>("tenant"),[busy,setBusy]=useState(false),[message,setMessage]=useState(""),[error,setError]=useState(""),[properties,setProperties]=useState<PublicProperty[]>([]),[feed,setFeed]=useState<Feed>("loading"),[search,setSearch]=useState("");
- async function afterLogin(id:string){if(!client)return;const {data,error}=await client.from("profiles").select("primary_role").eq("id",id).maybeSingle();if(error){setError(error.message);setView("onboarding");}else setView(data?.primary_role?"home":"onboarding");}
- useEffect(()=>{if(!client){setView("login");setFeed("missing-config");setError("Add VITE_SUPABASE_URL and VITE_SUPABASE_PUBLISHABLE_KEY to apps/mobile/.env.local.");return;}const supabase=client;let active=true;const {data:sub}=supabase.auth.onAuthStateChange((event,session)=>{if(active){setUser(session?.user?{id:session.user.id,email:session.user.email}:null);if(event==="PASSWORD_RECOVERY")setView("reset");}});async function handleAuthUrl(incoming:string){if(Capacitor.isNativePlatform())void Browser.close().catch(()=>undefined);const parsed=new URL(incoming);const code=parsed.searchParams.get("code");const recovery=parsed.searchParams.get("next")==="/reset-password";if(!code)return;const {data,error}=await supabase.auth.exchangeCodeForSession(code);if(error){setError(error.message);setView("login");return;}if(recovery){setView("reset");return;}if(data.user){setUser({id:data.user.id,email:data.user.email});await afterLogin(data.user.id);}}const appUrlListener=CapacitorApp.addListener("appUrlOpen",({url})=>{void handleAuthUrl(url);});(async()=>{const params=new URLSearchParams(location.search);if(params.get("code")){await handleAuthUrl(location.href);history.replaceState({},document.title,location.pathname);return;}const {data,error}=await supabase.auth.getSession();if(!active)return;if(error){setError(error.message);setView("login");}else if(data.session?.user){setUser({id:data.session.user.id,email:data.session.user.email});await afterLogin(data.session.user.id);}else setView("login");})();return()=>{active=false;sub.subscription.unsubscribe();void appUrlListener.then(listener=>listener.remove());};},[client]);
- useEffect(()=>{if(!client||view!=="home")return;let active=true;listPublishedProperties(client,{limit:24}).then(rows=>{if(active){setProperties(rows);setFeed(rows.length?"ready":"empty");}}).catch(e=>{if(active){setError(e instanceof Error?e.message:String(e));setFeed("error");}});return()=>{active=false;};},[client,view]);
- const visible=useMemo(()=>{const q=search.trim().toLowerCase();return q?properties.filter(p=>[p.title,p.city,p.area,p.state,p.description].filter(Boolean).some(v=>String(v).toLowerCase().includes(q))):properties;},[properties,search]);
- function clear(){setError("");setMessage("");}
- async function googleLogin(){clear();if(!client){setError("Add VITE_SUPABASE_URL and VITE_SUPABASE_PUBLISHABLE_KEY to apps/mobile/.env.local.");return;}setBusy(true);try{const native=Capacitor.isNativePlatform();const url=await signInWithGoogle(client,{redirectTo:native?"truestay://auth/callback":`${location.origin}/auth/callback`,skipBrowserRedirect:native});if(native&&url)await Browser.open({url});}catch(e){setError(e instanceof Error?e.message:"Google sign-in could not start. Please try again.");}finally{setBusy(false);}}
- async function submit(e:FormEvent<HTMLFormElement>){e.preventDefault();clear();if(!client)return;if((view==="signup"||view==="reset")&&password.length<8){setError("Use a password with at least 8 characters.");return;}if(view==="reset"&&password!==confirm){setError("The passwords do not match.");return;}setBusy(true);try{if(view==="login"){const {data,error}=await client.auth.signInWithPassword({email:email.trim(),password});if(error)throw error;if(data.user){setUser({id:data.user.id,email:data.user.email});await afterLogin(data.user.id);}}else if(view==="signup"){const {data,error}=await client.auth.signUp({email:email.trim(),password,options:{data:{full_name:name.trim()},emailRedirectTo:Capacitor.isNativePlatform()?"truestay://auth/callback":`${location.origin}/auth/callback`}});if(error)throw error;if(data.session?.user){setUser({id:data.session.user.id,email:data.session.user.email});setView("onboarding");}else setMessage("Account created. Check your email and confirm your address before signing in.");}else if(view==="forgot"){const {error}=await client.auth.resetPasswordForEmail(email.trim(),{redirectTo:Capacitor.isNativePlatform()?"truestay://auth/callback?next=/reset-password":`${location.origin}/auth/callback?next=/reset-password`});if(error)throw error;setMessage("If an account exists for that email, a password reset link has been sent.");}else{const {error}=await client.auth.updateUser({password});if(error)throw error;setMessage("Password updated. Sign in with your new password.");setPassword("");setConfirm("");setView("login");}}catch(e){setError(e instanceof Error?e.message:"Something went wrong. Please try again.");}finally{setBusy(false);}}
- async function finishRole(){if(!client)return;setBusy(true);clear();try{const {error}=await client.rpc("complete_role_onboarding",{_role:role});if(error)throw error;setView("home");}catch(e){setError(e instanceof Error?e.message:"Could not save your role.");}finally{setBusy(false);}}
- async function logout(){if(client)await client.auth.signOut();setUser(null);setView("login");}
- if(view==="loading")return <main className="mobile-auth"><section className="mobile-auth-card"><strong className="mobile-logo">TrueStay</strong><p>Checking your account…</p></section></main>;
- if(["login","signup","forgot","reset"].includes(view))return <main className="mobile-auth"><section className="mobile-auth-card"><a className="mobile-logo" href="/">TrueStay</a><p className="mobile-auth-eyebrow">YOUR PROPERTY JOURNEY STARTS HERE</p><h1>{view==="login"?"Welcome back":view==="signup"?"Create your account":view==="forgot"?"Reset your password":"Choose a new password"}</h1><p className="mobile-auth-description">{view==="login"?"Sign in to continue to your TrueStay account.":view==="signup"?"Create an account to discover homes and manage property activity.":view==="forgot"?"Enter your email and we’ll send a secure reset link.":"Choose a strong password for your account."}</p>{(view==="login"||view==="signup")&&<><button type="button" className="mobile-auth-google" onClick={googleLogin} disabled={busy}><GoogleMark/>Continue with Google</button><div className="mobile-auth-divider"><span>or continue with email</span></div></>}<form className="mobile-auth-form" onSubmit={submit}>{view==="signup"&&<label>Full name<input autoComplete="name" value={name} onChange={e=>setName(e.target.value)} required/></label>}{view!=="reset"&&<label>Email address<input type="email" autoComplete="email" value={email} onChange={e=>setEmail(e.target.value)} required/></label>}{(view==="login"||view==="signup"||view==="reset")&&<label>Password<input type="password" autoComplete={view==="login"?"current-password":"new-password"} minLength={8} value={password} onChange={e=>setPassword(e.target.value)} required/></label>}{view==="reset"&&<label>Confirm password<input type="password" minLength={8} value={confirm} onChange={e=>setConfirm(e.target.value)} required/></label>}{error&&<p className="mobile-auth-alert mobile-auth-error">{error}</p>}{message&&<p className="mobile-auth-alert mobile-auth-success">{message}</p>}<button className="mobile-auth-submit" disabled={busy}>{busy?"Please wait…":view==="login"?"Sign in":view==="signup"?"Create account":view==="forgot"?"Send reset link":"Update password"}</button></form><div className="mobile-auth-links">{view==="login"&&<><button onClick={()=>{clear();setView("forgot");}}>Forgot password?</button><span>New here? <button onClick={()=>{clear();setView("signup");}}>Create account</button></span></>}{view==="signup"&&<span>Already registered? <button onClick={()=>{clear();setView("login");}}>Sign in</button></span>}{(view==="forgot"||view==="reset")&&<button onClick={()=>{clear();setView("login");}}>Back to sign in</button>}</div><a className="mobile-auth-back" href="/">← Back to property search</a></section></main>;
- if(view==="onboarding")return <main className="mobile-auth"><section className="mobile-auth-card mobile-onboarding-card"><a className="mobile-logo" href="/">TrueStay</a><p className="mobile-auth-eyebrow">ONE ACCOUNT, YOUR WAY</p><h1>How will you use TrueStay?</h1><p className="mobile-auth-description">Choose your primary role. You can request additional roles later.</p><div className="mobile-role-list">{roles.map(r=><button type="button" key={r.value} className={`mobile-role-option ${role===r.value?"selected":""}`} onClick={()=>setRole(r.value)}><strong>{r.title}</strong><span>{r.description}</span></button>)}</div>{error&&<p className="mobile-auth-alert mobile-auth-error">{error}</p>}<button className="mobile-auth-submit" onClick={finishRole} disabled={busy}>{busy?"Saving…":"Continue"}</button><button className="mobile-auth-secondary" onClick={logout}>Sign out</button></section></main>;
-   const services=[{name:"Plumbing",icon:"🔧"},{name:"Electrical repairs",icon:"⚡"},{name:"Painting",icon:"🎨"},{name:"Cleaning",icon:"🧹"},{name:"Carpentry",icon:"🪚"}];
-  return <main className="mobile-home">
-    <header className="mobile-topbar">
-      <a className="mobile-brand-link" href="/" aria-label="TrueStay home"><img src="/brand/truestay-logo-dark.svg" alt="TrueStay" className="mobile-brand-logo" width={124} height={32}/></a>
-      <div className="mobile-header-actions"><span className="mobile-status">{user?.email??"Property marketplace"}</span><button type="button" onClick={logout}>Sign out</button></div>
-    </header>
-    <section className="mobile-intro" aria-label="TrueStay introduction">
-      <div className="mobile-intro-media">
-        <video className="mobile-intro-video" autoPlay muted loop playsInline preload="metadata" poster="/media/truestay-hero.avif" aria-label="TrueStay home animation"><source src="/media/truestay-hero.webm" type="video/webm" /></video>
-      </div>
-    </section>
-    <section className="mobile-discovery" aria-label="TrueStay services and discovery">
-      <p className="eyebrow mobile-center">EVERYTHING PROPERTY, IN ONE PLACE</p>
-      <h1 className="mobile-discovery-title">Find a home. Manage life around it.</h1>
-      <div className="m-discover-grid-a" id="search-property">
-        <div className="m-card m-card-search">
-          <div className="m-card-copy">
-            <p className="m-kicker">Buy &amp; Rent Effortlessly</p><h2>Search Property</h2><p className="m-sub">Residential &amp; Commercial</p>
-            <div className="m-search"><label className="sr-only" htmlFor="m-search">Search city, area or property</label><input id="m-search" type="search" value={search} onChange={e=>setSearch(e.target.value)} onKeyDown={e=>{if(e.key==="Enter")document.getElementById("available-properties")?.scrollIntoView({behavior:"smooth"});}} placeholder="Search city, area or property"/><button type="button" onClick={()=>document.getElementById("available-properties")?.scrollIntoView({behavior:"smooth"})}>Search</button></div>
+import {
+  completeRoleOnboarding,
+  createMobileClient,
+  describeAuthError,
+  describeOnboardingError,
+  getProfileSummary,
+  listPublishedProperties,
+  signInWithGoogle,
+  type AsyncStorageAdapter,
+  type PublicProperty,
+} from "@truestay/data-access";
+import {
+  ONBOARDING_OPTIONS,
+  roleDisplayName,
+  type OnboardingOption,
+  type UserRole,
+} from "@truestay/types";
+
+type View = "home" | "login" | "signup" | "forgot" | "reset" | "onboarding";
+type Feed = "loading" | "ready" | "empty" | "error" | "missing-config";
+type User = { id: string; email?: string };
+type Notice = { kind: "error" | "success"; text: string } | null;
+
+const DRAFT_KEY = "truestay.mobile.onboarding-option";
+
+/** Explicit localStorage adapter so session + PKCE state survive app restarts. */
+const localAdapter: AsyncStorageAdapter = {
+  getItem: async (key) => window.localStorage.getItem(key),
+  setItem: async (key, value) => window.localStorage.setItem(key, value),
+  removeItem: async (key) => window.localStorage.removeItem(key),
+};
+
+const billServices = [
+  { name: "Airtime", description: "Mobile top-up" },
+  { name: "Mobile data", description: "Data bundles" },
+  { name: "Electricity", description: "Prepaid & postpaid" },
+  { name: "Cable TV", description: "TV subscriptions" },
+];
+
+const homeServices = ["Plumbing", "Electrical", "Painting", "Cleaning", "Carpentry"];
+
+function price(property: PublicProperty) {
+  return new Intl.NumberFormat("en-NG", {
+    style: "currency",
+    currency: (property.currency || "NGN").trim(),
+    maximumFractionDigits: 0,
+  }).format(Number(property.price_minor) / 100);
+}
+
+function readDraft(): OnboardingOption["id"] | null {
+  try {
+    const value = window.localStorage.getItem(DRAFT_KEY);
+    if (!value) return null;
+    return ONBOARDING_OPTIONS.some((option) => option.id === value)
+      ? (value as OnboardingOption["id"])
+      : null;
+  } catch {
+    return null;
+  }
+}
+
+function GoogleMark() {
+  return (
+    <svg className="mobile-auth-google-mark" viewBox="0 0 24 24" width="18" height="18" aria-hidden="true">
+      <path fill="#4285F4" d="M23.49 12.27c0-.79-.07-1.54-.19-2.27H12v4.51h6.47a5.57 5.57 0 0 1-2.4 3.58v3h3.86c2.26-2.09 3.56-5.17 3.56-8.82Z" />
+      <path fill="#34A853" d="M12 24c3.24 0 5.95-1.08 7.93-2.91l-3.86-3c-1.08.72-2.45 1.16-4.07 1.16-3.13 0-5.78-2.11-6.73-4.96H1.29v3.09A11.99 11.99 0 0 0 12 24Z" />
+      <path fill="#FBBC05" d="M5.27 14.29A7.2 7.2 0 0 1 4.89 12c0-.8.14-1.57.38-2.29V6.62H1.29A11.99 11.99 0 0 0 0 12c0 1.94.46 3.77 1.29 5.38l3.98-3.09Z" />
+      <path fill="#EA4335" d="M12 4.75c1.77 0 3.35.61 4.6 1.8l3.42-3.42C17.95 1.19 15.24 0 12 0A11.99 11.99 0 0 0 1.29 6.62l3.98 3.09C6.22 6.86 8.87 4.75 12 4.75Z" />
+    </svg>
+  );
+}
+
+export default function App() {
+  const url = import.meta.env.VITE_SUPABASE_URL;
+  const key = import.meta.env.VITE_SUPABASE_PUBLISHABLE_KEY;
+  const client = useMemo(
+    () => (url && key ? createMobileClient({ url, publishableKey: key }, localAdapter) : null),
+    [url, key],
+  );
+
+  // Guests always land on the browsable home screen. Authentication is only
+  // required when an action needs an account.
+  const [view, setView] = useState<View>("home");
+  const [user, setUser] = useState<User | null>(null);
+  const [accountRole, setAccountRole] = useState<UserRole | null>(null);
+  const [name, setName] = useState("");
+  const [email, setEmail] = useState("");
+  const [password, setPassword] = useState("");
+  const [confirm, setConfirm] = useState("");
+  const [selectedId, setSelectedId] = useState<OnboardingOption["id"] | null>(readDraft);
+  const [confirming, setConfirming] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [notice, setNotice] = useState<Notice>(null);
+  const [properties, setProperties] = useState<PublicProperty[]>([]);
+  const [feed, setFeed] = useState<Feed>("loading");
+  const [search, setSearch] = useState("");
+
+  const selected = ONBOARDING_OPTIONS.find((option) => option.id === selectedId) ?? null;
+
+  function clearNotice() {
+    setNotice(null);
+  }
+
+  function chooseOption(id: OnboardingOption["id"]) {
+    setSelectedId(id);
+    clearNotice();
+    try {
+      window.localStorage.setItem(DRAFT_KEY, id);
+    } catch {
+      // Draft persistence is a convenience only.
+    }
+  }
+
+  async function loadProfile(userId: string) {
+    if (!client) return null;
+
+    try {
+      const profile = await getProfileSummary(client, userId);
+      setAccountRole(profile?.primary_role ?? null);
+      if (profile?.full_name) setName(profile.full_name);
+      return profile;
+    } catch {
+      setNotice({
+        kind: "error",
+        text: "We couldn’t load your account details. Check your connection and try again.",
+      });
+      return null;
+    }
+  }
+
+  async function afterAuthenticated(userId: string, userEmail?: string | null) {
+    setEmail(userEmail ?? "");
+    const profile = await loadProfile(userId);
+
+    if (!client) return;
+
+    if (profile?.primary_role) {
+      setView("home");
+      return;
+    }
+
+    // New or unfinished accounts continue to role selection.
+    setEmail(userEmail ?? "");
+    setView("onboarding");
+    setConfirming(false);
+  }
+
+  useEffect(() => {
+    if (!client) {
+      setFeed("missing-config");
+      return;
+    }
+
+    const supabase = client;
+    let active = true;
+
+    const { data: subscription } = supabase.auth.onAuthStateChange((event, session) => {
+      if (!active) return;
+
+      setUser(
+        session?.user ? { id: session.user.id, email: session.user.email } : null,
+      );
+
+      if (event === "PASSWORD_RECOVERY") {
+        setView("reset");
+      }
+
+      if (event === "SIGNED_OUT") {
+        setAccountRole(null);
+        setView("home");
+      }
+    });
+
+    async function handleAuthUrl(incoming: string) {
+      if (Capacitor.isNativePlatform()) {
+        await Browser.close().catch(() => undefined);
+      }
+
+      let parsed: URL;
+      try {
+        parsed = new URL(incoming);
+      } catch {
+        return;
+      }
+
+      const issue =
+        parsed.searchParams.get("error_description") ?? parsed.searchParams.get("error");
+
+      if (issue) {
+        setNotice({
+          kind: "error",
+          text: describeAuthError(issue, "Sign-in was cancelled. You can try again whenever you are ready."),
+        });
+        setView("login");
+        return;
+      }
+
+      const code = parsed.searchParams.get("code");
+
+      if (!code) return;
+
+      const { data, error } = await supabase.auth.exchangeCodeForSession(code);
+
+      if (!active) return;
+
+      if (error || !data.session?.user) {
+        setNotice({
+          kind: "error",
+          text: describeAuthError(
+            error,
+            "This sign-in link is invalid or has expired. Please try again.",
+          ),
+        });
+        setView("login");
+        return;
+      }
+
+      setUser({ id: data.session.user.id, email: data.session.user.email });
+
+      if (parsed.searchParams.get("next") === "/reset-password") {
+        setView("reset");
+        return;
+      }
+
+      setBusy(true);
+      await afterAuthenticated(data.session.user.id, data.session.user.email);
+      // Profile read happens after loading so the home screen stays responsive.
+      setBusy(false);
+    }
+
+    const appUrlListener = CapacitorApp.addListener("appUrlOpen", ({ url }) => {
+      void handleAuthUrl(url);
+    });
+
+    (async () => {
+      const params = new URLSearchParams(location.search);
+
+      const callbackError =
+        params.get("error_description") ?? params.get("error");
+
+      if (callbackError) {
+        setNotice({
+          kind: "error",
+          text: describeAuthError(callbackError, "Sign-in was cancelled. You can try again."),
+        });
+        setView("login");
+        history.replaceState({}, document.title, location.pathname);
+        return;
+      }
+
+      if (params.get("code")) {
+        await handleAuthUrl(location.href);
+        history.replaceState({}, document.title, location.pathname);
+        return;
+      }
+
+      const { data, error } = await supabase.auth.getSession();
+
+      if (!active) return;
+
+      if (error) {
+        setNotice({ kind: "error", text: describeAuthError(error) });
+        return;
+      }
+
+      if (data.session?.user) {
+        setUser({ id: data.session.user.id, email: data.session.user.email });
+        // Restoring a session never forces navigation away from browsing.
+        await loadProfile(data.session.user.id);
+      }
+    })();
+
+    return () => {
+      active = false;
+      subscription.subscription.unsubscribe();
+      void appUrlListener.then((listener) => listener.remove());
+    };
+    // The mobile client is stable for the life of the app.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [client]);
+
+  useEffect(() => {
+    if (!client || view !== "home") return;
+
+    let active = true;
+
+    listPublishedProperties(client, { limit: 24 })
+      .then((rows) => {
+        if (!active) return;
+        setProperties(rows);
+        setFeed(rows.length ? "ready" : "empty");
+      })
+      .catch(() => {
+        if (active) setFeed("error");
+      });
+
+    return () => {
+      active = false;
+    };
+  }, [client, view]);
+
+  const visible = useMemo(() => {
+    const query = search.trim().toLowerCase();
+    if (!query) return properties;
+
+    return properties.filter((property) =>
+      [property.title, property.city, property.area, property.state, property.description]
+        .filter(Boolean)
+        .some((value) => String(value).toLowerCase().includes(query)),
+    );
+  }, [properties, search]);
+
+  async function googleLogin() {
+    clearNotice();
+
+    if (!client) {
+      setNotice({
+        kind: "error",
+        text: "Sign-in is not available in this environment yet. Please try again later.",
+      });
+      return;
+    }
+
+    setBusy(true);
+
+    try {
+      const native = Capacitor.isNativePlatform();
+      const oauthUrl = await signInWithGoogle(client, {
+        redirectTo: native ? "truestay://auth/callback" : `${location.origin}/auth/callback`,
+        skipBrowserRedirect: native,
+      });
+
+      if (native && oauthUrl) {
+        await Browser.open({ url: oauthUrl });
+      }
+    } catch (error) {
+      setNotice({
+        kind: "error",
+        text: describeAuthError(error, "Google sign-in could not start. Please try again."),
+      });
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function submit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    clearNotice();
+
+    if (!client) {
+      setNotice({
+        kind: "error",
+        text: "Sign-in is not available in this environment yet. Please try again later.",
+      });
+      return;
+    }
+
+    if ((view === "signup" || view === "reset") && password.length < 8) {
+      setNotice({ kind: "error", text: "Use a password with at least 8 characters." });
+      return;
+    }
+
+    if (view === "reset" && password !== confirm) {
+      setNotice({ kind: "error", text: "The passwords do not match." });
+      return;
+    }
+
+    setBusy(true);
+
+    try {
+      if (view === "login") {
+        const { data, error } = await client.auth.signInWithPassword({
+          email: email.trim(),
+          password,
+        });
+        if (error) throw error;
+        if (data.user) {
+          setUser({ id: data.user.id, email: data.user.email });
+          await afterAuthenticated(data.user.id, data.user.email);
+        }
+      } else if (view === "signup") {
+        const { data, error } = await client.auth.signUp({
+          email: email.trim(),
+          password,
+          options: {
+            data: { full_name: name.trim() },
+            emailRedirectTo: Capacitor.isNativePlatform()
+              ? "truestay://auth/callback"
+              : `${location.origin}/auth/callback`,
+          },
+        });
+        if (error) throw error;
+
+        if (data.session?.user) {
+          setUser({ id: data.session.user.id, email: data.session.user.email });
+          await afterAuthenticated(data.session.user.id, data.session.user.email);
+        } else {
+          setNotice({
+            kind: "success",
+            text: "Account created. Check your email and confirm your address, then return to sign in.",
+          });
+          setView("login");
+        }
+      } else if (view === "forgot") {
+        const { error } = await client.auth.resetPasswordForEmail(email.trim(), {
+          redirectTo: Capacitor.isNativePlatform()
+            ? "truestay://auth/callback?next=/reset-password"
+            : `${location.origin}/auth/callback?next=/reset-password`,
+        });
+        if (error) throw error;
+        setNotice({
+          kind: "success",
+          text: "If an account exists for that email, a password reset link has been sent.",
+        });
+      } else {
+        const { error } = await client.auth.updateUser({ password });
+        if (error) throw error;
+        setPassword("");
+        setConfirm("");
+        setNotice({ kind: "success", text: "Password updated. Sign in with your new password." });
+        setView("login");
+      }
+    } catch (error) {
+      setNotice({ kind: "error", text: describeAuthError(error) });
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function finishRole() {
+    if (!client || !selected) {
+      setNotice({ kind: "error", text: "Choose how you want to use TrueStay to continue." });
+      return;
+    }
+
+    setBusy(true);
+    clearNotice();
+
+    let alreadySelected = false;
+
+    try {
+      await completeRoleOnboarding(client, selected.role);
+    } catch (error) {
+      const code =
+        error && typeof error === "object" && "code" in error
+          ? String((error as { code?: unknown }).code ?? "")
+          : "";
+
+      if (code === "23505") {
+        alreadySelected = true;
+      } else {
+        setNotice({ kind: "error", text: describeOnboardingError(error) });
+        setBusy(false);
+        return;
+      }
+    }
+
+    if (selected.intent) {
+      await client.auth
+        .updateUser({ data: { housing_intent: selected.intent } })
+        .catch(() => undefined);
+    }
+
+    try {
+      window.localStorage.removeItem(DRAFT_KEY);
+    } catch {
+      // Draft persistence is a convenience only.
+    }
+
+    setAccountRole(selected.role);
+    setConfirming(false);
+    setView("home");
+    setNotice({
+      kind: "success",
+      text: alreadySelected
+        ? "Your role is already saved. Welcome back."
+        : "Your role is saved. Welcome to TrueStay.",
+    });
+    setBusy(false);
+  }
+
+  async function logout() {
+    if (client) {
+      await client.auth.signOut().catch(() => undefined);
+    }
+
+    setUser(null);
+    setAccountRole(null);
+    setView("home");
+    setProperties([]);
+    setFeed(client ? "loading" : "missing-config");
+    clearNotice();
+  }
+
+  function openAuth(next: "login" | "signup") {
+    clearNotice();
+    setPassword("");
+    setConfirm("");
+    setView(next);
+  }
+
+  function handlePostProperty() {
+    clearNotice();
+
+    if (!user) {
+      setView("signup");
+      return;
+    }
+
+    if (!accountRole) {
+      setView("onboarding");
+      setConfirming(false);
+      return;
+    }
+
+    setNotice({
+      kind: "success",
+      text: "Property listing tools are being completed for mobile. Your account is ready; publishing is currently handled on TrueStay web.",
+    });
+  }
+
+  if (view === "onboarding") {
+    return (
+      <main className="mobile-auth">
+        <section className="mobile-auth-card mobile-onboarding-card">
+          <button type="button" className="mobile-brand-button" onClick={() => setView("home")}>
+            TrueStay
+          </button>
+          <p className="mobile-auth-eyebrow">ONE ACCOUNT, YOUR WAY</p>
+
+          {confirming ? (
+            <>
+              <h1>Confirm your account type</h1>
+              <p className="mobile-auth-description">
+                You can change this selection before finishing, and request more roles later.
+              </p>
+
+              <div className="mobile-onboarding-summary">
+                <span>Selected option</span>
+                <strong>{selected?.title ?? "Choose a role"}</strong>
+                <span>TrueStay role</span>
+                <strong>{roleDisplayName(selected?.role ?? null)}</strong>
+                {name && (
+                  <>
+                    <span>Name</span>
+                    <strong>{name}</strong>
+                  </>
+                )}
+                {email && (
+                  <>
+                    <span>Email</span>
+                    <strong>{email}</strong>
+                  </>
+                )}
+              </div>
+
+              {notice && (
+                <p
+                  className={`mobile-auth-alert mobile-auth-${notice.kind === "error" ? "error" : "success"}`}
+                  role="alert"
+                >
+                  {notice.text}
+                </p>
+              )}
+
+              <div className="mobile-onboarding-actions">
+                <button
+                  type="button"
+                  className="mobile-auth-secondary"
+                  onClick={() => {
+                    setConfirming(false);
+                    clearNotice();
+                  }}
+                  disabled={busy}
+                >
+                  Back
+                </button>
+                <button
+                  type="button"
+                  className="mobile-auth-submit"
+                  onClick={() => void finishRole()}
+                  disabled={busy}
+                >
+                  {busy ? "Saving…" : "Finish setup"}
+                </button>
+              </div>
+            </>
+          ) : (
+            <>
+              <h1>How will you use TrueStay?</h1>
+              <p className="mobile-auth-description">
+                Choose your primary role. You can change it before submitting and request
+                additional roles later.
+              </p>
+
+              <div className="mobile-role-list">
+                {ONBOARDING_OPTIONS.map((option) => (
+                  <button
+                    type="button"
+                    key={option.id}
+                    className={`mobile-role-option ${selectedId === option.id ? "selected" : ""}`}
+                    onClick={() => chooseOption(option.id)}
+                    aria-pressed={selectedId === option.id}
+                  >
+                    <span className="mobile-role-head">
+                      <strong>{option.title}</strong>
+                      <span className="mobile-role-tag">{option.tag}</span>
+                    </span>
+                    <span>{option.description}</span>
+                  </button>
+                ))}
+              </div>
+
+              {notice && (
+                <p
+                  className={`mobile-auth-alert mobile-auth-${notice.kind === "error" ? "error" : "success"}`}
+                  role="alert"
+                >
+                  {notice.text}
+                </p>
+              )}
+
+              <button
+                type="button"
+                className="mobile-auth-submit"
+                onClick={() => {
+                  if (!selected) {
+                    setNotice({
+                      kind: "error",
+                      text: "Choose how you want to use TrueStay to continue.",
+                    });
+                    return;
+                  }
+                  clearNotice();
+                  setConfirming(true);
+                }}
+                disabled={busy}
+              >
+                Continue
+              </button>
+            </>
+          )}
+
+          <button type="button" className="mobile-auth-secondary" onClick={() => void logout()}>
+            Sign out
+          </button>
+          <button type="button" className="mobile-auth-back" onClick={() => setView("home")}>
+            ← Continue browsing as guest
+          </button>
+        </section>
+      </main>
+    );
+  }
+
+  if (view === "login" || view === "signup" || view === "forgot" || view === "reset") {
+    return (
+      <main className="mobile-auth">
+        <section className="mobile-auth-card">
+          <button type="button" className="mobile-brand-button" onClick={() => setView("home")}>
+            TrueStay
+          </button>
+          <p className="mobile-auth-eyebrow">YOUR PROPERTY JOURNEY STARTS HERE</p>
+          <h1>
+            {view === "login"
+              ? "Welcome back"
+              : view === "signup"
+                ? "Create your account"
+                : view === "forgot"
+                  ? "Reset your password"
+                  : "Choose a new password"}
+          </h1>
+          <p className="mobile-auth-description">
+            {view === "login"
+              ? "Sign in to continue to your TrueStay account."
+              : view === "signup"
+                ? "Save properties, contact agents and manage your property activity."
+                : view === "forgot"
+                  ? "Enter your email and we’ll send a secure reset link."
+                  : "Use at least 8 characters."}
+          </p>
+
+          {(view === "login" || view === "signup") && (
+            <>
+              <button
+                type="button"
+                className="mobile-auth-google"
+                onClick={() => void googleLogin()}
+                disabled={busy}
+              >
+                <GoogleMark />
+                Continue with Google
+              </button>
+              <div className="mobile-auth-divider">
+                <span>or continue with email</span>
+              </div>
+            </>
+          )}
+
+          <form className="mobile-auth-form" onSubmit={submit}>
+            {view === "signup" && (
+              <label>
+                Full name
+                <input
+                  autoComplete="name"
+                  value={name}
+                  onChange={(event) => setName(event.target.value)}
+                  required
+                />
+              </label>
+            )}
+            {view !== "reset" && (
+              <label>
+                Email address
+                <input
+                  type="email"
+                  autoComplete="email"
+                  value={email}
+                  onChange={(event) => setEmail(event.target.value)}
+                  required
+                />
+              </label>
+            )}
+            {(view === "login" || view === "signup" || view === "reset") && (
+              <label>
+                {view === "reset" ? "New password" : "Password"}
+                <input
+                  type="password"
+                  autoComplete={view === "login" ? "current-password" : "new-password"}
+                  minLength={8}
+                  value={password}
+                  onChange={(event) => setPassword(event.target.value)}
+                  required
+                />
+              </label>
+            )}
+            {view === "reset" && (
+              <label>
+                Confirm new password
+                <input
+                  type="password"
+                  minLength={8}
+                  value={confirm}
+                  onChange={(event) => setConfirm(event.target.value)}
+                  required
+                />
+              </label>
+            )}
+
+            {notice && (
+              <p
+                className={`mobile-auth-alert mobile-auth-${notice.kind === "error" ? "error" : "success"}`}
+                role={notice.kind === "error" ? "alert" : "status"}
+              >
+                {notice.text}
+              </p>
+            )}
+
+            <button className="mobile-auth-submit" disabled={busy}>
+              {busy
+                ? "Please wait…"
+                : view === "login"
+                  ? "Sign in"
+                  : view === "signup"
+                    ? "Create account"
+                    : view === "forgot"
+                      ? "Send reset link"
+                      : "Update password"}
+            </button>
+          </form>
+
+          <div className="mobile-auth-links">
+            {view === "login" && (
+              <>
+                <button type="button" onClick={() => openAuth("forgot")}>
+                  Forgot password?
+                </button>
+                <span>
+                  New here?{" "}
+                  <button type="button" onClick={() => openAuth("signup")}>
+                    Create account
+                  </button>
+                </span>
+              </>
+            )}
+            {view === "signup" && (
+              <span>
+                Already registered?{" "}
+                <button type="button" onClick={() => openAuth("login")}>
+                  Sign in
+                </button>
+              </span>
+            )}
+            {(view === "forgot" || view === "reset") && (
+              <button type="button" onClick={() => openAuth("login")}>
+                Back to sign in
+              </button>
+            )}
           </div>
-          <div className="m-card-art" aria-hidden="true"><svg viewBox="0 0 320 260" xmlns="http://www.w3.org/2000/svg"><defs><linearGradient id="mb1" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stopColor="#fff" stopOpacity="0.28"/><stop offset="100%" stopColor="#fff" stopOpacity="0.06"/></linearGradient></defs><rect x="28" y="92" width="72" height="150" rx="4" fill="url(#mb1)"/><rect x="44" y="110" width="12" height="14" rx="2" fill="#fff" fillOpacity="0.35"/><rect x="72" y="110" width="12" height="14" rx="2" fill="#fff" fillOpacity="0.35"/><rect x="44" y="136" width="12" height="14" rx="2" fill="#fff" fillOpacity="0.35"/><rect x="72" y="136" width="12" height="14" rx="2" fill="#fff" fillOpacity="0.35"/><rect x="54" y="196" width="20" height="46" rx="2" fill="#fff" fillOpacity="0.25"/><path d="M118 242V118l62-44 62 44v124z" fill="url(#mb1)"/><path d="M108 124l72-52 72 52" fill="none" stroke="#fff" strokeOpacity="0.45" strokeWidth="5" strokeLinecap="round"/><rect x="152" y="142" width="22" height="22" rx="3" fill="#fff" fillOpacity="0.35"/><rect x="186" y="142" width="22" height="22" rx="3" fill="#fff" fillOpacity="0.35"/><rect x="166" y="188" width="28" height="54" rx="3" fill="#fff" fillOpacity="0.28"/><rect x="0" y="238" width="320" height="8" rx="2" fill="#fff" fillOpacity="0.18"/></svg></div>
+
+          <button type="button" className="mobile-auth-back" onClick={() => setView("home")}>
+            ← Continue browsing as guest
+          </button>
+        </section>
+      </main>
+    );
+  }
+
+  return (
+    <main className="mobile-home">
+      <header className="mobile-topbar">
+        <button
+          type="button"
+          className="mobile-brand-button"
+          onClick={() => setView("home")}
+          aria-label="TrueStay home"
+        >
+          <img
+            src="/brand/truestay-logo-dark.svg"
+            alt="TrueStay"
+            className="mobile-brand-logo"
+            width={124}
+            height={32}
+          />
+        </button>
+
+        {user ? (
+          <div className="mobile-header-actions">
+            <span className="mobile-status" title={user.email ?? undefined}>
+              {roleDisplayName(accountRole)}
+            </span>
+            {!accountRole && (
+              <button type="button" className="mobile-header-cta" onClick={() => setView("onboarding")}>
+                Finish setup
+              </button>
+            )}
+            <button type="button" className="mobile-header-text" onClick={() => void logout()}>
+              Sign out
+            </button>
+          </div>
+        ) : (
+          <div className="mobile-header-actions">
+            <button type="button" className="mobile-header-text" onClick={() => openAuth("login")}>
+              Sign in
+            </button>
+            <button type="button" className="mobile-header-cta" onClick={() => openAuth("signup")}>
+              Create account
+            </button>
+          </div>
+        )}
+      </header>
+
+      {notice && (
+        <div className={`mobile-notice ${notice.kind === "error" ? "error" : "success"}`} role="status">
+          <span>{notice.text}</span>
+          <button type="button" onClick={clearNotice} aria-label="Dismiss message">
+            ×
+          </button>
         </div>
-        <div className="m-discover-stack">
-          <button type="button" className="m-card m-card-post" onClick={()=>{clear();setView("signup");}}><div className="m-card-copy"><p className="m-kicker">For landlords &amp; agents</p><h2>Post Your Property</h2><p className="m-sub">List your property and reach genuine tenants and buyers.</p></div><span className="m-arrow" aria-hidden="true">→</span></button>
-          <a className="m-card m-card-explore" href="#available-properties"><div className="m-card-copy"><p className="m-kicker">Homes across Nigeria</p><h2>Explore Properties</h2><p className="m-sub">Browse available homes, rentals and spaces ready for you.</p></div><span className="m-arrow" aria-hidden="true">→</span></a>
+      )}
+
+      <section className="mobile-intro" aria-label="TrueStay introduction">
+        <div className="mobile-intro-media">
+          <video
+            className="mobile-intro-video"
+            autoPlay
+            muted
+            loop
+            playsInline
+            preload="metadata"
+            poster="/media/truestay-hero.avif"
+            aria-label="TrueStay home animation"
+          >
+            <source src="/media/truestay-hero.webm" type="video/webm" />
+          </video>
         </div>
-      </div>
-      <div className="m-card m-card-services" id="home-services">
-        <div className="m-services-head"><div><p className="m-kicker">Trusted property help</p><h2>Home Services</h2><p className="m-sub">Find skilled artisans for everyday home needs.</p></div><span className="m-note">On TrueStay</span></div>
-        <div className="m-services-row" aria-label="Home service categories">{services.map(svc=><div className="m-service-pill" key={svc.name}><span className="m-service-icon" aria-hidden="true">{svc.icon}</span><span className="m-service-name">{svc.name}</span></div>)}</div>
-      </div>
-      <div className="m-discover-grid-c">
-        <div className="m-card m-card-interiors"><p className="m-kicker">Make it yours</p><h2>Interiors</h2><p className="m-sub">Plan home improvements and interior solutions that fit your space.</p><div className="m-visual" aria-hidden="true"><svg viewBox="0 0 120 90" xmlns="http://www.w3.org/2000/svg"><path d="M10 78V38l50-28 50 28v40" fill="none" stroke="#fff" strokeOpacity="0.55" strokeWidth="3"/><rect x="28" y="48" width="24" height="30" rx="2" fill="#fff" fillOpacity="0.2"/><rect x="68" y="48" width="24" height="18" rx="2" fill="#fff" fillOpacity="0.2"/><rect x="52" y="58" width="16" height="20" rx="2" fill="#fff" fillOpacity="0.25"/></svg></div></div>
-        <div className="m-card m-card-bills"><p className="m-kicker">Stay on track</p><h2>Bills &amp; Utilities</h2><p className="m-sub">Keep rent, utility and household bills organised in one place.</p><div className="m-visual" aria-hidden="true"><svg viewBox="0 0 120 90" xmlns="http://www.w3.org/2000/svg"><rect x="28" y="12" width="52" height="68" rx="5" fill="#fff" fillOpacity="0.18" stroke="#fff" strokeOpacity="0.45" strokeWidth="2"/><path d="M40 30h28M40 42h28M40 54h16" stroke="#fff" strokeOpacity="0.6" strokeWidth="2.5" strokeLinecap="round"/><circle cx="78" cy="62" r="16" fill="#fff" fillOpacity="0.18" stroke="#fff" strokeOpacity="0.5" strokeWidth="2"/><path d="M78 55v8l5 3" stroke="#fff" strokeOpacity="0.75" strokeWidth="2.2" strokeLinecap="round"/></svg></div></div>
-      </div>
-      <div className="m-card m-card-payments" id="payments-protection"><div className="m-payments-copy"><p className="m-kicker">Safe &amp; transparent</p><h2>Payments &amp; Protection</h2><p className="m-sub">Pay property unlock and booking fees through TrueStay with clear records and a traceable activity trail.</p><div className="m-payments-points"><span>Secure records</span><span>Verified trail</span><span>Protected interactions</span></div></div><div className="m-payments-art" aria-hidden="true"><svg viewBox="0 0 180 140" xmlns="http://www.w3.org/2000/svg"><path d="M90 18l44 16v34c0 28-18 46-44 58-26-12-44-30-44-58V34z" fill="#fff" fillOpacity="0.16" stroke="#fff" strokeOpacity="0.5" strokeWidth="2.5"/><path d="M74 72l12 12 24-28" fill="none" stroke="#fff" strokeOpacity="0.85" strokeWidth="4" strokeLinecap="round" strokeLinejoin="round"/></svg></div></div>
-    </section>
-    <section className="mobile-listings" id="available-properties" aria-live="polite">
-      <h2>Available properties</h2>
-      {feed==="loading"&&<p className="mobile-feed-message">Loading properties…</p>}
-      {feed==="missing-config"&&<p className="mobile-feed-message">Property listings will appear here once the app is connected.</p>}
-      {feed==="error"&&<p className="mobile-feed-message mobile-feed-error">Could not load properties right now. Please try again.</p>}
-      {feed==="empty"&&<p className="mobile-feed-message">No published properties are available yet. New approved listings will appear here.</p>}
-      {feed==="ready"&&!visible.length&&<p className="mobile-feed-message">No listings match “{search.trim()}”. Try another location or keyword.</p>}
-      <div className="mobile-property-list">{visible.map(p=><article className="mobile-property-card" key={p.id}><div className="mobile-property-placeholder"><span>{p.property_type.replaceAll("_"," ")}</span></div><div className="mobile-property-content"><p className="mobile-property-location">{[p.area,p.city,p.state].filter(Boolean).join(", ") || "Location available on request"}</p><h3>{p.title}</h3><p className="mobile-property-description">{p.description || "Property details available on TrueStay."}</p><strong>{price(p)}{p.purpose==="rent"?" / rent":" / sale"}</strong><p className="mobile-property-meta">{p.bedrooms??"—"} beds · {p.bathrooms??"—"} baths · {p.property_type.replaceAll("_"," ")}</p><span>{p.authorization_status==="verified"?"Authorization verified":"Authorization not verified"}</span></div></article>)}</div>
-    </section>
-  </main>;
+      </section>
+
+      <section className="mobile-discovery" aria-label="TrueStay services and discovery">
+        <p className="eyebrow mobile-center">EVERYTHING PROPERTY, IN ONE PLACE</p>
+        <h1 className="mobile-discovery-title">Find a home. Manage life around it.</h1>
+
+        <div className="m-discover-grid-a" id="search-property">
+          <div className="m-card m-card-search">
+            <div className="m-card-copy">
+              <p className="m-kicker">Buy &amp; Rent Effortlessly</p>
+              <h2>Search Property</h2>
+              <p className="m-sub">Residential &amp; Commercial</p>
+              <div className="m-search">
+                <label className="sr-only" htmlFor="m-search">
+                  Search city, area or property
+                </label>
+                <input
+                  id="m-search"
+                  type="search"
+                  value={search}
+                  onChange={(event) => setSearch(event.target.value)}
+                  onKeyDown={(event) => {
+                    if (event.key === "Enter") {
+                      document
+                        .getElementById("available-properties")
+                        ?.scrollIntoView({ behavior: "smooth" });
+                    }
+                  }}
+                  placeholder="Search city, area or property"
+                />
+                <button
+                  type="button"
+                  onClick={() =>
+                    document
+                      .getElementById("available-properties")
+                      ?.scrollIntoView({ behavior: "smooth" })
+                  }
+                >
+                  Search
+                </button>
+              </div>
+            </div>
+            <div className="m-card-art" aria-hidden="true">
+              <svg viewBox="0 0 320 260" xmlns="http://www.w3.org/2000/svg">
+                <defs>
+                  <linearGradient id="mb1" x1="0" y1="0" x2="0" y2="1">
+                    <stop offset="0%" stopColor="#fff" stopOpacity="0.28" />
+                    <stop offset="100%" stopColor="#fff" stopOpacity="0.06" />
+                  </linearGradient>
+                </defs>
+                <rect x="28" y="92" width="72" height="150" rx="4" fill="url(#mb1)" />
+                <rect x="44" y="110" width="12" height="14" rx="2" fill="#fff" fillOpacity="0.35" />
+                <rect x="72" y="110" width="12" height="14" rx="2" fill="#fff" fillOpacity="0.35" />
+                <rect x="44" y="136" width="12" height="14" rx="2" fill="#fff" fillOpacity="0.35" />
+                <rect x="72" y="136" width="12" height="14" rx="2" fill="#fff" fillOpacity="0.35" />
+                <rect x="54" y="196" width="20" height="46" rx="2" fill="#fff" fillOpacity="0.25" />
+                <path d="M118 242V118l62-44 62 44v124z" fill="url(#mb1)" />
+                <path d="M108 124l72-52 72 52" fill="none" stroke="#fff" strokeOpacity="0.45" strokeWidth="5" strokeLinecap="round" />
+                <rect x="152" y="142" width="22" height="22" rx="3" fill="#fff" fillOpacity="0.35" />
+                <rect x="186" y="142" width="22" height="22" rx="3" fill="#fff" fillOpacity="0.35" />
+                <rect x="166" y="188" width="28" height="54" rx="3" fill="#fff" fillOpacity="0.28" />
+                <rect x="0" y="238" width="320" height="8" rx="2" fill="#fff" fillOpacity="0.18" />
+              </svg>
+            </div>
+          </div>
+
+          <div className="m-discover-stack">
+            <button type="button" className="m-card m-card-post" onClick={handlePostProperty}>
+              <div className="m-card-copy">
+                <p className="m-kicker">For landlords &amp; agents</p>
+                <h2>Post Your Property</h2>
+                <p className="m-sub">List your property and reach genuine tenants and buyers.</p>
+              </div>
+              <span className="m-arrow" aria-hidden="true">
+                →
+              </span>
+            </button>
+            <a className="m-card m-card-explore" href="#available-properties">
+              <div className="m-card-copy">
+                <p className="m-kicker">Homes across Nigeria</p>
+                <h2>Explore Properties</h2>
+                <p className="m-sub">Browse available homes, rentals and spaces ready for you.</p>
+              </div>
+              <span className="m-arrow" aria-hidden="true">
+                →
+              </span>
+            </a>
+          </div>
+        </div>
+
+        <div className="m-card m-card-services" id="home-services">
+          <div className="m-services-head">
+            <div>
+              <p className="m-kicker">Trusted property help</p>
+              <h2>Home Services</h2>
+              <p className="m-sub">Find skilled artisans for everyday home needs.</p>
+            </div>
+            <span className="m-note">On TrueStay</span>
+          </div>
+          <div className="m-services-row" aria-label="Home service categories">
+            {homeServices.map((service) => (
+              <div className="m-service-pill" key={service}>
+                <span className="m-service-name">{service}</span>
+              </div>
+            ))}
+          </div>
+        </div>
+
+        <div className="m-card m-card-bills-home" id="bills">
+          <div className="m-services-head">
+            <div>
+              <p className="m-kicker">Bills &amp; Utilities</p>
+              <h2>Home bills in one place</h2>
+              <p className="m-sub">Airtime, data, electricity and TV.</p>
+            </div>
+            <span className="m-note">Planned</span>
+          </div>
+          <div className="m-bills-grid">
+            {billServices.map((service) => (
+              <div className="m-bill-item" key={service.name}>
+                <strong>{service.name}</strong>
+                <span>{service.description}</span>
+                <em>Planned</em>
+              </div>
+            ))}
+          </div>
+          <p className="m-bills-note">
+            No utility payment provider is connected yet, so no bill can be paid in the app until
+            the backend integration is live.
+          </p>
+        </div>
+
+        <div className="m-card m-card-payments" id="payments-protection">
+          <div className="m-payments-copy">
+            <p className="m-kicker">Safe &amp; transparent</p>
+            <h2>Payments &amp; Protection</h2>
+            <p className="m-sub">
+              Property unlock and booking fees are recorded through TrueStay with a traceable
+              activity trail.
+            </p>
+            <div className="m-payments-points">
+              <span>Secure records</span>
+              <span>Verified trail</span>
+              <span>Protected interactions</span>
+            </div>
+          </div>
+          <div className="m-payments-art" aria-hidden="true">
+            <svg viewBox="0 0 180 140" xmlns="http://www.w3.org/2000/svg">
+              <path d="M90 18l44 16v34c0 28-18 46-44 58-26-12-44-30-44-58V34z" fill="#fff" fillOpacity="0.16" stroke="#fff" strokeOpacity="0.5" strokeWidth="2.5" />
+              <path d="M74 72l12 12 24-28" fill="none" stroke="#fff" strokeOpacity="0.85" strokeWidth="4" strokeLinecap="round" strokeLinejoin="round" />
+            </svg>
+          </div>
+        </div>
+      </section>
+
+      <section className="mobile-listings" id="available-properties" aria-live="polite">
+        <h2>Available properties</h2>
+        {feed === "loading" && <p className="mobile-feed-message">Loading properties…</p>}
+        {feed === "missing-config" && (
+          <p className="mobile-feed-message">
+            Property listings will appear here once the app is connected to Supabase.
+          </p>
+        )}
+        {feed === "error" && (
+          <p className="mobile-feed-message mobile-feed-error">
+            We couldn’t load properties right now. Please try again shortly.
+          </p>
+        )}
+        {feed === "empty" && (
+          <p className="mobile-feed-message">
+            No published properties are available yet. New approved listings will appear here.
+          </p>
+        )}
+        {feed === "ready" && !visible.length && (
+          <p className="mobile-feed-message">
+            No listings match “{search.trim()}”. Try another location or keyword.
+          </p>
+        )}
+
+        <div className="mobile-property-list">
+          {visible.map((property) => (
+            <article className="mobile-property-card" key={property.id}>
+              <div className="mobile-property-placeholder">
+                <span>{property.property_type.replaceAll("_", " ")}</span>
+              </div>
+              <div className="mobile-property-content">
+                <p className="mobile-property-location">
+                  {[property.area, property.city, property.state].filter(Boolean).join(", ") ||
+                    "Location available on request"}
+                </p>
+                <h3>{property.title}</h3>
+                <p className="mobile-property-description">
+                  {property.description || "Property details available on TrueStay."}
+                </p>
+                <strong>
+                  {price(property)}
+                  {property.purpose === "rent" ? " / rent" : " / sale"}
+                </strong>
+                <p className="mobile-property-meta">
+                  {property.bedrooms ?? "—"} beds · {property.bathrooms ?? "—"} baths ·{" "}
+                  {property.property_type.replaceAll("_", " ")}
+                </p>
+                <span>
+                  {property.authorization_status === "verified"
+                    ? "Authorization verified"
+                    : "Authorization not verified"}
+                </span>
+              </div>
+            </article>
+          ))}
+        </div>
+      </section>
+    </main>
+  );
 }

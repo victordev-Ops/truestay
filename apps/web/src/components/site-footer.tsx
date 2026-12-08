@@ -10,25 +10,23 @@ export function SiteFooter() {
             <Image
               src="/brand/truestay-logo-dark.svg"
               alt="TrueStay"
-              width={148}
-              height={44}
+              width={142}
+              height={42}
               unoptimized
               className="footer-logo"
             />
             <p>
-              TrueStay is a Nigeria-focused property marketplace connecting tenants, buyers,
-              landlords, agents and artisans through one trusted platform.
-            </p>
-            <p className="footer-brand-note">
-              Verification-first. Transparent by design. Built for the way people find and
-              manage property in Nigeria.
+              A Nigeria-focused property marketplace connecting tenants, buyers, landlords, agents
+              and artisans through one trusted platform.
             </p>
           </div>
 
           <div className="footer-column">
             <h2>Explore</h2>
-            <Link href="/?purpose=sale#available-properties">Buy property</Link>
-            <Link href="/?purpose=rent#available-properties">Rent property</Link>
+            <Link href="/properties?purpose=sale">Buy property</Link>
+            <Link href="/properties?purpose=rent">Rent property</Link>
+            <Link href="/properties?view=featured">Featured properties</Link>
+            <Link href="/properties">Search properties</Link>
             <Link href="/signup">Post your property</Link>
           </div>
 
@@ -44,7 +42,7 @@ export function SiteFooter() {
             <Link href="/account#messages">Messages</Link>
             <Link href="/account#bookings">Bookings &amp; inspections</Link>
             <Link href="/#payments-protection">Payments &amp; protection</Link>
-            <Link href="/#bills">Utility payments</Link>
+            <Link href="/bills">Utility payments</Link>
           </div>
         </div>
 

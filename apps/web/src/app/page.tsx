@@ -1,128 +1,30 @@
 "use client";
 
 import Link from "next/link";
-import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
-import {
-  createWebBrowserClient,
-  listPublishedProperties,
-  type PublicProperty,
-} from "@truestay/data-access";
+import { useRouter } from "next/navigation";
+import { useEffect, useMemo, useState, type FormEvent } from "react";
+import { listPublishedProperties, type PublicProperty } from "@truestay/data-access";
+import { PropertyCard } from "@/components/property-card";
 import { SiteFooter } from "@/components/site-footer";
 import { SiteHeader } from "@/components/site-header";
 import {
-  AlertIcon,
   ArrowRightIcon,
   BoltIcon,
   BuildingIcon,
-  ChartIcon,
   CheckShieldIcon,
   CreditCardIcon,
-  GlobeIcon,
-  LockIcon,
-  MapPinIcon,
-  MoreIcon,
   PhoneIcon,
   PlusIcon,
   ReceiptIcon,
-  ScaleIcon,
   SearchIcon,
   ShieldIcon,
   TvIcon,
   WifiIcon,
 } from "@/components/icons";
+import { getSupabaseBrowserClient } from "@/lib/supabase-browser";
 
 type FeedState = "loading" | "ready" | "empty" | "error" | "missing-config";
 type PurposeFilter = "all" | "rent" | "sale";
-
-function formatPrice(property: PublicProperty): string {
-  const currency = (property.currency || "NGN").trim();
-  return new Intl.NumberFormat("en-NG", {
-    style: "currency",
-    currency,
-    maximumFractionDigits: 0,
-  }).format(Number(property.price_minor) / 100);
-}
-
-function AmbientVideo({
-  src,
-  poster,
-  label,
-  lazy = false,
-}: {
-  src: string;
-  poster?: string;
-  label: string;
-  lazy?: boolean;
-}) {
-  const containerRef = useRef<HTMLDivElement | null>(null);
-  const videoRef = useRef<HTMLVideoElement | null>(null);
-  const [shouldLoad, setShouldLoad] = useState(!lazy);
-  const [reducedMotion, setReducedMotion] = useState(false);
-
-  useEffect(() => {
-    const media = window.matchMedia("(prefers-reduced-motion: reduce)");
-    const sync = () => setReducedMotion(media.matches);
-    sync();
-    media.addEventListener("change", sync);
-    return () => media.removeEventListener("change", sync);
-  }, []);
-
-  useEffect(() => {
-    if (!lazy || shouldLoad) return;
-    const node = containerRef.current;
-    if (!node || typeof IntersectionObserver === "undefined") {
-      setShouldLoad(true);
-      return;
-    }
-
-    const observer = new IntersectionObserver(
-      (entries) => {
-        if (entries.some((entry) => entry.isIntersecting)) {
-          setShouldLoad(true);
-          observer.disconnect();
-        }
-      },
-      { rootMargin: "240px 0px" },
-    );
-
-    observer.observe(node);
-    return () => observer.disconnect();
-  }, [lazy, shouldLoad]);
-
-  useEffect(() => {
-    const video = videoRef.current;
-    if (!video || !shouldLoad) return;
-
-    if (reducedMotion) {
-      video.pause();
-      return;
-    }
-
-    void video.play().catch(() => {
-      // Autoplay may be blocked; the poster remains visible without breaking the page.
-    });
-  }, [reducedMotion, shouldLoad]);
-
-  return (
-    <div className="ambient-video" ref={containerRef}>
-      <video
-        ref={videoRef}
-        className="ambient-video-el"
-        width={960}
-        height={720}
-        muted
-        loop
-        playsInline
-        preload={lazy ? "none" : "metadata"}
-        poster={poster}
-        aria-label={label}
-      >
-        {shouldLoad && <source src={src} type="video/webm" />}
-        Your browser does not support the video tag.
-      </video>
-    </div>
-  );
-}
 
 const homeServices = [
   "Plumbing",
@@ -133,81 +35,23 @@ const homeServices = [
   "Installations",
 ];
 
-const protectionCards = [
-  {
-    title: "Server-verified payments",
-    description: "Payment status is confirmed by the backend, never by a client-side success screen.",
-    icon: ShieldIcon,
-  },
-  {
-    title: "Rent payment protection",
-    description:
-      "Eligible rent transactions are designed for provider-supported protection and reconciliation.",
-    icon: LockIcon,
-  },
-  {
-    title: "Inspection payment handling",
-    description: "Inspection payments stay linked to the booking and its verification record.",
-    icon: CreditCardIcon,
-  },
-  {
-    title: "Transparent transaction records",
-    description: "Amounts, references and status changes are recorded for support and reconciliation.",
-    icon: ChartIcon,
-  },
-  {
-    title: "Fraud-resistant property checks",
-    description:
-      "Identity verification and property authorization are separate checks, so verified ID never implies ownership.",
-    icon: AlertIcon,
-  },
-  {
-    title: "Disputes and verification",
-    description: "Disputes, refunds and verification decisions are handled through an auditable review process.",
-    icon: ScaleIcon,
-  },
+const billServices = [
+  { title: "Airtime", description: "Top up mobile airtime", icon: PhoneIcon, id: "airtime" },
+  { title: "Mobile data", description: "Buy data bundles", icon: WifiIcon, id: "mobile-data" },
+  { title: "Electricity", description: "Pay electricity bills", icon: BoltIcon, id: "electricity" },
+  { title: "Cable TV", description: "Renew TV subscriptions", icon: TvIcon, id: "cable-tv" },
 ];
 
-const billServices = [
-  {
-    title: "Airtime",
-    description: "Top up mobile airtime",
-    icon: PhoneIcon,
-    id: "airtime",
-  },
-  {
-    title: "Mobile data",
-    description: "Buy data bundles",
-    icon: WifiIcon,
-    id: "mobile-data",
-  },
-  {
-    title: "Electricity",
-    description: "Pay electricity bills",
-    icon: BoltIcon,
-    id: "electricity",
-  },
-  {
-    title: "Cable TV",
-    description: "Renew TV subscriptions",
-    icon: TvIcon,
-    id: "cable-tv",
-  },
-  {
-    title: "Internet",
-    description: "Pay internet subscriptions",
-    icon: GlobeIcon,
-    id: "internet",
-  },
-  {
-    title: "Other utilities",
-    description: "More household services",
-    icon: MoreIcon,
-    id: "other",
-  },
+const popularLocations = ["Lagos", "Abuja", "Port Harcourt", "Lekki", "Ikeja"];
+
+const trustPoints = [
+  { title: "Server-verified payments", copy: "A payment is never marked complete by the client.", icon: ShieldIcon },
+  { title: "Traceable records", copy: "Amounts and references stay linked to each transaction.", icon: CreditCardIcon },
+  { title: "Verification-first", copy: "Identity and property authorization are checked separately.", icon: CheckShieldIcon },
 ];
 
 export default function Home() {
+  const router = useRouter();
   const [properties, setProperties] = useState<PublicProperty[]>([]);
   const [feedState, setFeedState] = useState<FeedState>("loading");
   const [search, setSearch] = useState("");
@@ -216,22 +60,18 @@ export default function Home() {
   useEffect(() => {
     const params = new URLSearchParams(window.location.search);
     const purpose = params.get("purpose");
-    if (purpose === "rent" || purpose === "sale") {
-      setPurposeFilter(purpose);
-    }
+    if (purpose === "rent" || purpose === "sale") setPurposeFilter(purpose);
   }, []);
 
   useEffect(() => {
-    const url = process.env.NEXT_PUBLIC_SUPABASE_URL;
-    const publishableKey = process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY;
+    const client = getSupabaseBrowserClient();
 
-    if (!url || !publishableKey) {
+    if (!client) {
       setFeedState("missing-config");
       return;
     }
 
     let active = true;
-    const client = createWebBrowserClient({ url, publishableKey });
 
     listPublishedProperties(client, { limit: 24 })
       .then((rows) => {
@@ -239,9 +79,9 @@ export default function Home() {
         setProperties(rows);
         setFeedState(rows.length ? "ready" : "empty");
       })
-      .catch(() => {
-        if (!active) return;
-        setFeedState("error");
+      .catch((error: unknown) => {
+        console.error("Failed to load published properties", error);
+        if (active) setFeedState("error");
       });
 
     return () => {
@@ -252,14 +92,16 @@ export default function Home() {
   const visibleProperties = useMemo(() => {
     const term = search.trim().toLowerCase();
 
-    return properties.filter((property) => {
-      if (purposeFilter !== "all" && property.purpose !== purposeFilter) return false;
-      if (!term) return true;
+    return properties
+      .filter((property) => {
+        if (purposeFilter !== "all" && property.purpose !== purposeFilter) return false;
+        if (!term) return true;
 
-      return [property.title, property.city, property.area, property.state, property.description]
-        .filter(Boolean)
-        .some((value) => String(value).toLowerCase().includes(term));
-    });
+        return [property.title, property.city, property.area, property.state, property.description]
+          .filter(Boolean)
+          .some((value) => String(value).toLowerCase().includes(term));
+      })
+      .slice(0, 3);
   }, [properties, purposeFilter, search]);
 
   const purposeTitle =
@@ -267,16 +109,7 @@ export default function Home() {
       ? "Rentals for you"
       : purposeFilter === "sale"
         ? "Properties for sale"
-        : "Properties for you";
-
-  function goToResults() {
-    document.getElementById("available-properties")?.scrollIntoView({ behavior: "smooth", block: "start" });
-  }
-
-  function handleSearchSubmit(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    goToResults();
-  }
+        : "Latest properties";
 
   function applyPurpose(next: PurposeFilter) {
     setPurposeFilter(next);
@@ -287,65 +120,39 @@ export default function Home() {
       params.set("purpose", next);
     }
     const query = params.toString();
-    window.history.replaceState(null, "", `${window.location.pathname}${query ? `?${query}` : ""}${window.location.hash}`);
+    window.history.replaceState(null, "", `${window.location.pathname}${query ? `?${query}` : ""}`);
     window.dispatchEvent(new Event("truestay:navigation"));
-    goToResults();
   }
+
+  function handleSearchSubmit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const params = new URLSearchParams();
+    if (search.trim()) params.set("q", search.trim());
+    if (purposeFilter !== "all") params.set("purpose", purposeFilter);
+    const query = params.toString();
+    router.push(`/properties${query ? `?${query}` : ""}`);
+  }
+
+  const viewAllHref =
+    purposeFilter === "all" ? "/properties" : `/properties?purpose=${purposeFilter}`;
 
   return (
     <main className="home">
       <SiteHeader />
 
-      <section className="hero-section" id="home" aria-labelledby="hero-title">
-        <div className="hero-inner">
-          <div className="hero-media">
-            <AmbientVideo
-              src="/media/truestay-hero.webm"
-              poster="/media/truestay-hero.avif"
-              label="Animated introduction to finding and managing a home with TrueStay"
-            />
-          </div>
+      <section className="home-hero" id="home" aria-labelledby="hero-title">
+        <div className="section-inner home-hero-grid">
+          <div className="home-hero-copy">
+            <p className="eyebrow">PROPERTY, SIMPLIFIED</p>
+            <h1 id="hero-title">Find a home. Manage life around it.</h1>
+            <p className="home-hero-lede">
+              Rent or buy across Nigeria, connect with the people behind each property, and keep
+              inspections, bills and payments in one place.
+            </p>
 
-          <p className="eyebrow">PROPERTY, SIMPLIFIED</p>
-          <h1 id="hero-title">Find a home. Manage life around it.</h1>
-          <p className="hero-lede">
-            Discover rentals and properties for sale across Nigeria, connect with the people behind
-            them, and keep the details that matter in one place.
-          </p>
-          <div className="hero-actions">
-            <a className="btn btn-primary" href="#search-property">
-              <SearchIcon width={18} height={18} />
-              Search properties
-            </a>
-            <Link className="btn btn-secondary" href="/signup">
-              List your property
-              <ArrowRightIcon width={18} height={18} />
-            </Link>
-          </div>
-        </div>
-      </section>
-
-      <section className="quick-actions" id="search-property" aria-labelledby="quick-actions-title">
-        <div className="section-inner">
-          <div className="section-heading section-heading-center">
-            <p className="eyebrow">START HERE</p>
-            <h2 id="quick-actions-title">What would you like to do?</h2>
-            <p>Search for a home or put your property in front of genuine tenants and buyers.</p>
-          </div>
-
-          <div className="action-grid">
-            <div className="action-card action-card-search">
-              <div className="action-card-top">
-                <span className="action-icon" aria-hidden="true">
-                  <SearchIcon width={22} height={22} />
-                </span>
-                <div>
-                  <h3>Search Property</h3>
-                  <p>Residential &amp; commercial listings across Nigeria.</p>
-                </div>
-              </div>
-
-              <form className="action-search-form" onSubmit={handleSearchSubmit}>
+            <form className="home-search" id="search-property" onSubmit={handleSearchSubmit}>
+              <div className="home-search-field">
+                <SearchIcon width={18} height={18} />
                 <label className="sr-only" htmlFor="home-property-search">
                   Search city, area or property
                 </label>
@@ -354,81 +161,191 @@ export default function Home() {
                   type="search"
                   value={search}
                   onChange={(event) => setSearch(event.target.value)}
-                  placeholder="Search city, area or property"
+                  placeholder="City, area or property"
                 />
-                <button type="submit">
-                  <SearchIcon width={17} height={17} />
-                  Search
-                </button>
-              </form>
+              </div>
 
-              <div className="action-quick-links" aria-label="Quick property filters">
-                <button
-                  type="button"
-                  className={purposeFilter === "rent" ? "active" : ""}
-                  onClick={() => applyPurpose("rent")}
-                  aria-pressed={purposeFilter === "rent"}
-                >
-                  Rentals
-                </button>
-                <button
-                  type="button"
-                  className={purposeFilter === "sale" ? "active" : ""}
-                  onClick={() => applyPurpose("sale")}
-                  aria-pressed={purposeFilter === "sale"}
-                >
-                  For sale
-                </button>
+              <div className="home-search-purpose" role="group" aria-label="Choose rent or buy">
+                {(["all", "rent", "sale"] as const).map((value) => (
+                  <button
+                    key={value}
+                    type="button"
+                    className={purposeFilter === value ? "active" : ""}
+                    aria-pressed={purposeFilter === value}
+                    onClick={() => applyPurpose(value)}
+                  >
+                    {value === "all" ? "All" : value === "rent" ? "Rent" : "Buy"}
+                  </button>
+                ))}
+              </div>
+
+              <button className="btn btn-primary home-search-submit" type="submit">
+                <SearchIcon width={17} height={17} />
+                Search
+              </button>
+            </form>
+
+            <div className="home-hero-links">
+              <Link href="/properties?purpose=rent">
+                <BuildingIcon width={16} height={16} />
+                Rent a home
+              </Link>
+              <Link href="/properties?purpose=sale">
+                <BuildingIcon width={16} height={16} />
+                Buy a property
+              </Link>
+              <Link href="/properties?view=featured">
+                <CheckShieldIcon width={16} height={16} />
+                Featured listings
+              </Link>
+            </div>
+          </div>
+
+          <aside className="home-hero-aside" aria-label="Popular property searches">
+            <div className="home-hero-card">
+              <p className="home-hero-card-title">Popular locations</p>
+              <div className="home-location-list">
+                {popularLocations.map((location) => (
+                  <Link key={location} href={`/properties?q=${encodeURIComponent(location)}`}>
+                    {location}
+                    <ArrowRightIcon width={14} height={14} />
+                  </Link>
+                ))}
               </div>
             </div>
 
-            <Link className="action-card action-card-post" href="/signup">
-              <div className="action-card-top">
-                <span className="action-icon" aria-hidden="true">
-                  <PlusIcon width={22} height={22} />
-                </span>
-                <div>
-                  <h3>Post Your Property</h3>
-                  <p>Reach genuine tenants and buyers with a verified listing.</p>
-                </div>
-              </div>
-              <span className="action-card-footer">
-                List a property
-                <ArrowRightIcon width={18} height={18} />
+            <Link className="home-post-card" href="/signup">
+              <span className="home-post-icon" aria-hidden="true">
+                <PlusIcon width={20} height={20} />
               </span>
-            </Link>
-          </div>
-
-          <a className="action-browse" href="#available-properties">
-            <span>
-              <BuildingIcon width={20} height={20} />
               <span>
-                <strong>Explore all properties</strong>
-                <span>Browse available homes, rentals and commercial spaces.</span>
+                <strong>Post your property</strong>
+                <span>List as a landlord or agent.</span>
               </span>
-            </span>
-            <ArrowRightIcon width={20} height={20} />
-          </a>
+              <ArrowRightIcon width={18} height={18} />
+            </Link>
+          </aside>
         </div>
       </section>
 
-      <section className="services-section" id="home-services" aria-labelledby="services-title">
-        <div className="section-inner services-layout">
-          <div className="services-media">
-            <AmbientVideo
-              src="/media/truestay-home-services.webm"
-              poster="/media/truestay-home-services-poster.webp"
-              label="Animated overview of TrueStay home services, repairs and professional artisans"
-              lazy
-            />
+      <section className="home-section bills-home" id="bills" aria-labelledby="bills-title">
+        <div className="section-inner">
+          <div className="home-section-head">
+            <div>
+              <p className="eyebrow">BILLS &amp; UTILITIES</p>
+              <h2 id="bills-title">Pay home bills without leaving TrueStay.</h2>
+              <p>Airtime, mobile data, electricity and TV in one compact hub.</p>
+            </div>
+            <Link className="btn btn-secondary" href="/bills">
+              <ReceiptIcon width={17} height={17} />
+              Open bills hub
+            </Link>
           </div>
 
+          <div className="bill-shortcuts">
+            {billServices.map((service) => {
+              const ServiceIcon = service.icon;
+
+              return (
+                <Link className="bill-card home-bill-card" href={`/bills#${service.id}`} key={service.id}>
+                  <span className="bill-icon" aria-hidden="true">
+                    <ServiceIcon width={20} height={20} />
+                  </span>
+                  <span className="bill-copy">
+                    <strong>{service.title}</strong>
+                    <span>{service.description}</span>
+                  </span>
+                  <span className="bill-status">Planned</span>
+                </Link>
+              );
+            })}
+          </div>
+
+          <p className="section-note">
+            No utility payment provider is connected yet. Services are marked Planned and no
+            transaction can be completed from this page until the backend integration is live.
+          </p>
+        </div>
+      </section>
+
+      <section
+        className="home-section featured-home"
+        id="available-properties"
+        aria-labelledby="featured-title"
+        aria-live="polite"
+      >
+        <div className="section-inner">
+          <div className="home-section-head">
+            <div>
+              <p className="eyebrow">AVAILABLE ON TRUESTAY</p>
+              <h2 id="featured-title">{purposeTitle}</h2>
+              <p>
+                {purposeFilter === "rent"
+                  ? "Homes and spaces currently listed for rent."
+                  : purposeFilter === "sale"
+                    ? "Homes and spaces currently listed for sale."
+                    : "A compact view of recent approved listings."}
+              </p>
+            </div>
+            <div className="home-section-actions">
+              <div className="filter-chips" role="group" aria-label="Filter properties by purpose">
+                {(["all", "rent", "sale"] as const).map((value) => (
+                  <button
+                    key={value}
+                    type="button"
+                    className={purposeFilter === value ? "active" : ""}
+                    aria-pressed={purposeFilter === value}
+                    onClick={() => applyPurpose(value)}
+                  >
+                    {value === "all" ? "All" : value === "rent" ? "Rent" : "Buy"}
+                  </button>
+                ))}
+              </div>
+              <Link className="btn btn-secondary btn-sm" href={viewAllHref}>
+                View all
+                <ArrowRightIcon width={16} height={16} />
+              </Link>
+            </div>
+          </div>
+
+          {feedState === "loading" && <p className="feed-message">Loading properties…</p>}
+          {feedState === "missing-config" && (
+            <p className="feed-message">
+              Property listings will appear here once the app is connected to Supabase.
+            </p>
+          )}
+          {feedState === "error" && (
+            <p className="feed-message feed-error">
+              We couldn’t load properties right now. Please try again shortly.
+            </p>
+          )}
+          {feedState === "empty" && (
+            <p className="feed-message">
+              No published properties are available yet. New approved listings will appear here.
+            </p>
+          )}
+          {feedState === "ready" && visibleProperties.length === 0 && (
+            <p className="feed-message">
+              No listings match this view. Try another purpose or search all properties.
+            </p>
+          )}
+
+          <div className="property-grid home-property-grid">
+            {visibleProperties.map((property) => (
+              <PropertyCard property={property} key={property.id} compact />
+            ))}
+          </div>
+        </div>
+      </section>
+
+      <section className="home-section services-home" id="home-services" aria-labelledby="services-title">
+        <div className="section-inner home-split">
           <div className="services-copy">
             <p className="eyebrow">HOME SERVICES</p>
-            <h2 id="services-title">Trusted help for every corner of your home.</h2>
-            <p className="section-lede">
-              From a leaking tap to a fresh coat of paint, connect with professional artisans for
-              household maintenance, repairs and improvements.
+            <h2 id="services-title">Trusted help for everyday home needs.</h2>
+            <p>
+              Connect with professional artisans for maintenance, repairs and improvements, then
+              keep the service record in your TrueStay account.
             </p>
             <div className="service-chips" aria-label="Home service categories">
               {homeServices.map((service) => (
@@ -441,182 +358,39 @@ export default function Home() {
             <div className="section-actions">
               <Link className="btn btn-primary" href="/services">
                 Explore home services
-                <ArrowRightIcon width={18} height={18} />
+                <ArrowRightIcon width={17} height={17} />
               </Link>
               <Link className="btn btn-text" href="/signup">
                 Join as an artisan
               </Link>
             </div>
-            <p className="section-note">
-              The artisan marketplace is being connected. Service requests and artisan payouts are not
-              live yet.
-            </p>
           </div>
-        </div>
-      </section>
 
-      <section className="trust-section" id="payments-protection" aria-labelledby="trust-title">
-        <div className="section-inner">
-          <div className="section-heading">
+          <aside className="home-trust-card" id="payments-protection" aria-labelledby="trust-title">
             <p className="eyebrow">PAYMENTS &amp; PROTECTION</p>
             <h2 id="trust-title">A safer way to handle property money.</h2>
-            <p>
-              TrueStay is built around verification-first payments, clear transaction records and
-              accountable property checks.
-            </p>
-          </div>
+            <div className="home-trust-list">
+              {trustPoints.map((point) => {
+                const PointIcon = point.icon;
 
-          <div className="trust-grid">
-            {protectionCards.map((card) => {
-              const CardIcon = card.icon;
-              return (
-                <article className="trust-card" key={card.title}>
-                  <span className="trust-icon" aria-hidden="true">
-                    <CardIcon width={21} height={21} />
-                  </span>
-                  <h3>{card.title}</h3>
-                  <p>{card.description}</p>
-                </article>
-              );
-            })}
-          </div>
-
-          <p className="section-note trust-note">
-            Payment-provider integrations are not enabled in this environment yet. TrueStay does not
-            treat a payment as complete until it is verified server-side.
-          </p>
-        </div>
-      </section>
-
-      <section className="bills-section" id="bills" aria-labelledby="bills-title">
-        <div className="section-inner">
-          <div className="section-heading-row">
-            <div className="section-heading">
-              <p className="eyebrow">BILLS &amp; UTILITY PAYMENTS</p>
-              <h2 id="bills-title">Pay home bills without leaving TrueStay.</h2>
-              <p>
-                Airtime, data, electricity, TV and internet payments will sit alongside the rest of
-                your property activity.
-              </p>
+                return (
+                  <div className="home-trust-item" key={point.title}>
+                    <span aria-hidden="true">
+                      <PointIcon width={18} height={18} />
+                    </span>
+                    <div>
+                      <strong>{point.title}</strong>
+                      <p>{point.copy}</p>
+                    </div>
+                  </div>
+                );
+              })}
             </div>
-            <Link className="btn btn-primary bills-cta" href="/bills">
-              <ReceiptIcon width={18} height={18} />
-              Open bills hub
+            <Link className="btn btn-secondary btn-sm" href="/bills">
+              View payment services
+              <ArrowRightIcon width={16} height={16} />
             </Link>
-          </div>
-
-          <div className="bills-grid">
-            {billServices.map((service) => {
-              const ServiceIcon = service.icon;
-              return (
-                <Link className="bill-card" href={`/bills#${service.id}`} key={service.id}>
-                  <span className="bill-icon" aria-hidden="true">
-                    <ServiceIcon width={21} height={21} />
-                  </span>
-                  <span className="bill-copy">
-                    <strong>{service.title}</strong>
-                    <span>{service.description}</span>
-                  </span>
-                  <ArrowRightIcon className="bill-arrow" width={17} height={17} />
-                </Link>
-              );
-            })}
-          </div>
-
-          <p className="section-note">
-            Utility payments are planned. No bills payment provider is connected yet, so no
-            transaction can be completed from this page.
-          </p>
-        </div>
-      </section>
-
-      <section className="listing-section" id="available-properties" aria-live="polite">
-        <div className="listing-heading">
-          <div>
-            <p className="eyebrow">AVAILABLE ON TRUESTAY</p>
-            <h2>{purposeTitle}</h2>
-            <p className="listing-subtitle">
-              {purposeFilter === "rent"
-                ? "Homes and spaces currently listed for rent."
-                : purposeFilter === "sale"
-                  ? "Homes and spaces currently listed for sale."
-                  : "Explore published properties from across Nigeria."}
-            </p>
-          </div>
-
-          <div className="listing-tools">
-            <span className="listing-count">{visibleProperties.length} shown</span>
-            <div className="filter-chips" role="group" aria-label="Filter properties by purpose">
-              {(["all", "sale", "rent"] as const).map((value) => (
-                <button
-                  key={value}
-                  type="button"
-                  className={purposeFilter === value ? "active" : ""}
-                  aria-pressed={purposeFilter === value}
-                  onClick={() => applyPurpose(value)}
-                >
-                  {value === "all" ? "All" : value === "sale" ? "Buy" : "Rent"}
-                </button>
-              ))}
-            </div>
-          </div>
-        </div>
-
-        {feedState === "loading" && <p className="feed-message">Loading properties…</p>}
-        {feedState === "missing-config" && (
-          <p className="feed-message">Property listings will appear here once the app is connected.</p>
-        )}
-        {feedState === "error" && (
-          <p className="feed-message feed-error">Could not load properties right now. Please try again.</p>
-        )}
-        {feedState === "empty" && (
-          <p className="feed-message">
-            No published properties are available yet. New approved listings will appear here.
-          </p>
-        )}
-        {feedState === "ready" && visibleProperties.length === 0 && (
-          <p className="feed-message">
-            No listings match {search.trim() ? `“${search.trim()}”` : "this filter"}. Try another
-            location, keyword or property type.
-          </p>
-        )}
-
-        <div className="property-grid">
-          {visibleProperties.map((property) => (
-            <article className="property-card" key={property.id}>
-              <div className="property-placeholder" aria-hidden="true">
-                <span className="property-purpose">
-                  {property.purpose === "rent" ? "For rent" : "For sale"}
-                </span>
-                <span className="property-type">{property.property_type.replaceAll("_", " ")}</span>
-              </div>
-              <div className="property-card-content">
-                <p className="property-location">
-                  <MapPinIcon width={14} height={14} />
-                  {[property.area, property.city, property.state].filter(Boolean).join(", ") ||
-                    "Location available on request"}
-                </p>
-                <h3>{property.title}</h3>
-                <p className="property-description">
-                  {property.description || "Property details available on TrueStay."}
-                </p>
-                <p className="property-price">
-                  {formatPrice(property)}
-                  <span>{property.purpose === "rent" ? " / rent" : " / sale"}</span>
-                </p>
-                <p className="property-meta">
-                  {property.bedrooms ?? "—"} beds · {property.bathrooms ?? "—"} baths ·{" "}
-                  {property.property_type.replaceAll("_", " ")}
-                </p>
-                <span className="verification-label">
-                  <CheckShieldIcon width={14} height={14} />
-                  {property.authorization_status === "verified"
-                    ? "Authorization verified"
-                    : "Authorization not verified"}
-                </span>
-              </div>
-            </article>
-          ))}
+          </aside>
         </div>
       </section>
 

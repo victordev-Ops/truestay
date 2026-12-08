@@ -8,7 +8,7 @@ import {
   createClient as createSupabaseClient,
   type SupabaseClient,
 } from "@supabase/supabase-js";
-import type { Database } from "@truestay/types";
+import type { Database, SelfServiceRole } from "@truestay/types";
 
 export type TrueStaySupabaseClient = SupabaseClient<Database>;
 
@@ -177,4 +177,145 @@ export async function getMyProfile(
   }
 
   return data;
+}
+
+export type ProfileSummary = Pick<
+  Database["public"]["Tables"]["profiles"]["Row"],
+  "id" | "full_name" | "primary_role" | "active_role" | "avatar_path"
+>;
+
+/**
+ * Load the small profile slice needed by authentication and onboarding flows.
+ * Prefer this over getMyProfile when the caller already has the authenticated
+ * user id, because it avoids an extra network round-trip to auth.getUser().
+ */
+export async function getProfileSummary(
+  client: TrueStaySupabaseClient,
+  userId: string,
+): Promise<ProfileSummary | null> {
+  const { data, error } = await client
+    .from("profiles")
+    .select("id, full_name, primary_role, active_role, avatar_path")
+    .eq("id", userId)
+    .maybeSingle();
+
+  if (error) {
+    throw error;
+  }
+
+  return data;
+}
+
+/** Persist the user's first self-service role through the audited RPC. */
+export async function completeRoleOnboarding(
+  client: TrueStaySupabaseClient,
+  role: SelfServiceRole,
+): Promise<void> {
+  const { error } = await client.rpc("complete_role_onboarding", { _role: role });
+
+  if (error) {
+    throw error;
+  }
+}
+
+function readError(error: unknown): { code: string; message: string } {
+  if (typeof error === "string") {
+    return { code: "", message: error };
+  }
+
+  if (error && typeof error === "object") {
+    const value = error as {
+      code?: unknown;
+      message?: unknown;
+      error_description?: unknown;
+      error?: unknown;
+    };
+
+    return {
+      code: typeof value.code === "string" ? value.code : "",
+      message: [
+        typeof value.message === "string" ? value.message : "",
+        typeof value.error_description === "string" ? value.error_description : "",
+        typeof value.error === "string" ? value.error : "",
+      ]
+        .filter(Boolean)
+        .join(" "),
+    };
+  }
+
+  return { code: "", message: "" };
+}
+
+/**
+ * Convert authentication/provider errors into safe, user-facing copy.
+ * Raw provider/database messages are never rendered directly.
+ */
+export function describeAuthError(
+  error: unknown,
+  fallback = "Something went wrong. Please try again.",
+): string {
+  const { code, message } = readError(error);
+  const text = message.toLowerCase();
+
+  if (code === "invalid_credentials" || text.includes("invalid login credentials")) {
+    return "The email or password is incorrect. Please try again.";
+  }
+  if (text.includes("email not confirmed") || text.includes("email_not_confirmed")) {
+    return "Please confirm your email address before signing in. Check your inbox for the confirmation link.";
+  }
+  if (text.includes("user already registered") || text.includes("already been registered")) {
+    return "An account with this email already exists. Try signing in instead.";
+  }
+  if (
+    text.includes("provider is not enabled") ||
+    text.includes("unsupported provider") ||
+    text.includes("provider not enabled")
+  ) {
+    return "Google sign-in is not enabled for this environment yet. Use email and password, or try again later.";
+  }
+  if (text.includes("email rate limit") || text.includes("over_email_send_rate_limit")) {
+    return "Too many emails have been sent. Please wait a few minutes and try again.";
+  }
+  if (text.includes("password should be at least") || text.includes("weak_password")) {
+    return "Use a password with at least 8 characters.";
+  }
+  if (text.includes("auth session missing") || text.includes("session_not_found")) {
+    return "Your session has expired. Please sign in again.";
+  }
+  if (text.includes("signup is disabled") || text.includes("signups not allowed")) {
+    return "Account creation is currently unavailable. Please try again later.";
+  }
+  if (text.includes("access denied") || text.includes("access_denied") || text.includes("cancelled")) {
+    return "Sign-in was cancelled. You can try again whenever you are ready.";
+  }
+  if (text.includes("network") || text.includes("failed to fetch")) {
+    return "We couldn’t reach TrueStay. Check your connection and try again.";
+  }
+
+  return fallback;
+}
+
+/** Convert onboarding RPC failures into safe, actionable copy. */
+export function describeOnboardingError(error: unknown): string {
+  const { code, message } = readError(error);
+  const text = message.toLowerCase();
+
+  if (code === "23505" || text.includes("already been selected")) {
+    return "Your role is already saved. Continue to your account.";
+  }
+  if (code === "28000" || text.includes("authentication required")) {
+    return "Your session has expired. Please sign in again to finish setup.";
+  }
+  if (code === "42501") {
+    return "This account cannot complete onboarding here. Please sign in again.";
+  }
+  if (
+    code === "42883" ||
+    code === "PGRST202" ||
+    text.includes("could not find the function")
+  ) {
+    return "Role setup is temporarily unavailable. Please try again shortly.";
+  }
+
+  return "We couldn’t save your role. Please check your connection and try again.";
 }

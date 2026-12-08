@@ -10,6 +10,99 @@ export type UserRole =
   | "artisan"
   | "admin";
 
+/** Roles a user may choose for themselves during onboarding. */
+export type SelfServiceRole = Exclude<UserRole, "admin">;
+
+export type HousingIntent = "rent" | "buy";
+
+export interface OnboardingOption {
+  /** Stable UI identifier. Never persisted as a role. */
+  id: "rent" | "buy" | "landlord" | "agent" | "artisan";
+  /** Backend role stored in public.user_roles / profiles.primary_role. */
+  role: SelfServiceRole;
+  /** Optional account intention used for personalisation only. */
+  intent: HousingIntent | null;
+  title: string;
+  description: string;
+  tag: string;
+}
+
+/**
+ * Shared onboarding contract used by the web and mobile clients.
+ * "Rent a home" and "Buy a property" are account intentions for the same
+ * tenant capability, not separate backend roles.
+ */
+export const ONBOARDING_OPTIONS: readonly OnboardingOption[] = [
+  {
+    id: "rent",
+    role: "tenant",
+    intent: "rent",
+    title: "Rent a home",
+    description: "Search rentals, book inspections and manage your tenancy.",
+    tag: "Tenant",
+  },
+  {
+    id: "buy",
+    role: "tenant",
+    intent: "buy",
+    title: "Buy a property",
+    description: "Discover properties for sale and connect with sellers.",
+    tag: "Buyer",
+  },
+  {
+    id: "landlord",
+    role: "landlord",
+    intent: null,
+    title: "I’m a landlord",
+    description: "Manage your properties, tenants and rental activity.",
+    tag: "Landlord",
+  },
+  {
+    id: "agent",
+    role: "agent",
+    intent: null,
+    title: "I’m a property agent",
+    description: "Represent properties, manage inspections and connect with clients.",
+    tag: "Agent",
+  },
+  {
+    id: "artisan",
+    role: "artisan",
+    intent: null,
+    title: "I’m an artisan",
+    description: "Offer trusted property-related services to customers.",
+    tag: "Artisan",
+  },
+];
+
+export const SELF_SERVICE_ROLES: readonly SelfServiceRole[] = [
+  "tenant",
+  "agent",
+  "landlord",
+  "artisan",
+];
+
+export function isSelfServiceRole(value: string): value is SelfServiceRole {
+  return (SELF_SERVICE_ROLES as readonly string[]).includes(value);
+}
+
+export function roleDisplayName(role: UserRole | null | undefined): string {
+  switch (role) {
+    case "tenant":
+      return "Tenant";
+    case "agent":
+      return "Agent";
+    case "landlord":
+      return "Landlord";
+    case "artisan":
+      return "Artisan";
+    case "admin":
+      return "Administrator";
+    default:
+      return "Member";
+  }
+}
+
 export type VerificationStatus =
   | "unverified"
   | "pending"

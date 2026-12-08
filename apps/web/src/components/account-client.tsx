@@ -4,10 +4,9 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
 import {
-  createWebBrowserClient,
   getMyProfile,
-  type TrueStaySupabaseClient,
 } from "@truestay/data-access";
+import { getSupabaseBrowserClient } from "@/lib/supabase-browser";
 import { SiteFooter } from "@/components/site-footer";
 import { SiteHeader } from "@/components/site-header";
 import {
@@ -52,7 +51,6 @@ function initialsFor(name: string, email: string | null): string {
 
 export function AccountClient() {
   const router = useRouter();
-  const [client, setClient] = useState<TrueStaySupabaseClient | null>(null);
   const [profile, setProfile] = useState<ProfileRow | null>(null);
   const [email, setEmail] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
@@ -60,18 +58,15 @@ export function AccountClient() {
   const [activeSection, setActiveSection] = useState("messages");
 
   useEffect(() => {
-    const url = process.env.NEXT_PUBLIC_SUPABASE_URL;
-    const publishableKey = process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY;
+    const supabase = getSupabaseBrowserClient();
 
-    if (!url || !publishableKey) {
+    if (!supabase) {
       setMessage("Supabase is not configured for this environment.");
       setLoading(false);
       return;
     }
 
     let active = true;
-    const supabase = createWebBrowserClient({ url, publishableKey });
-    setClient(supabase);
 
     async function load() {
       try {
@@ -79,7 +74,7 @@ export function AccountClient() {
         if (!active) return;
 
         if (!userData.user) {
-          router.replace("/login");
+          router.replace("/login?next=/account");
           return;
         }
 
@@ -173,6 +168,7 @@ export function AccountClient() {
   });
 
   async function signOut() {
+    const client = getSupabaseBrowserClient();
     if (client) await client.auth.signOut();
     router.replace("/");
     router.refresh();

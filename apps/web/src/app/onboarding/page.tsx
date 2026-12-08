@@ -1,20 +1,306 @@
 "use client";
-import { useEffect,useMemo,useState } from "react";
+
+import Image from "next/image";
+import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { createWebBrowserClient } from "@truestay/data-access";
-type Role="tenant"|"agent"|"landlord"|"artisan";
-const roles:{value:Role;title:string;description:string}[]=[
- {value:"tenant",title:"Find a home",description:"Search properties, book inspections and manage your rental journey."},
- {value:"agent",title:"I’m an agent",description:"Represent properties, manage inspections and connect with tenants."},
- {value:"landlord",title:"I’m a landlord",description:"Manage your properties, tenants and rental activity."},
- {value:"artisan",title:"I’m an artisan",description:"Offer trusted property-related services to customers."},
-];
-export default function OnboardingPage(){
- const router=useRouter();const client=useMemo(()=>{const url=process.env.NEXT_PUBLIC_SUPABASE_URL;const key=process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY;return url&&key?createWebBrowserClient({url,publishableKey:key}):null;},[]);
- const [role,setRole]=useState<Role>("tenant");const [busy,setBusy]=useState(false);const [checking,setChecking]=useState(true);const [error,setError]=useState("");
- useEffect(()=>{let active=true;async function check(){if(!client){setError("Supabase is not configured.");setChecking(false);return;}const {data:userData}=await client.auth.getUser();if(!userData.user){router.replace("/login");return;}const {data,error}=await client.from("profiles").select("primary_role").eq("id",userData.user.id).maybeSingle();if(!active)return;if(error)setError(error.message);else if(data?.primary_role)router.replace("/");setChecking(false);}void check();return()=>{active=false;};},[client,router]);
- async function complete(){if(!client)return;setBusy(true);setError("");try{const {error}=await client.rpc("complete_role_onboarding",{_role:role});if(error)throw error;router.replace("/");router.refresh();}catch(e){setError(e instanceof Error?e.message:"Could not save your role.");}finally{setBusy(false);}}
- async function logout(){if(client)await client.auth.signOut();router.replace("/login");}
- if(checking)return <main className="auth-page"><section className="auth-panel">Checking your account…</section></main>;
- return <main className="auth-page"><section className="auth-panel auth-panel-wide"><a className="auth-brand" href="/">TrueStay</a><p className="auth-eyebrow">ONE ACCOUNT, YOUR WAY</p><h1>How will you use TrueStay?</h1><p className="auth-description">Choose your primary role. You can request additional roles later.</p><div className="role-grid">{roles.map(r=><button type="button" key={r.value} className={`role-option ${role===r.value?"selected":""}`} onClick={()=>setRole(r.value)} aria-pressed={role===r.value}><span className="role-radio">{role===r.value?"✓":""}</span><strong>{r.title}</strong><span>{r.description}</span></button>)}</div>{error&&<p className="auth-alert auth-error">{error}</p>}<button className="auth-submit" onClick={complete} disabled={busy}>{busy?"Saving…":"Continue"}</button><button className="auth-text-button" onClick={logout}>Sign out</button></section></main>;
+import { useEffect, useState } from "react";
+import {
+  completeRoleOnboarding,
+  describeOnboardingError,
+  getProfileSummary,
+} from "@truestay/data-access";
+import {
+  ONBOARDING_OPTIONS,
+  roleDisplayName,
+  type OnboardingOption,
+  type SelfServiceRole,
+} from "@truestay/types";
+import { destinationForRole } from "@/lib/auth";
+import { getSupabaseBrowserClient } from "@/lib/supabase-browser";
+
+type Status = "checking" | "ready" | "saving";
+
+export default function OnboardingPage() {
+  const router = useRouter();
+  const [status, setStatus] = useState<Status>("checking");
+  const [step, setStep] = useState<1 | 2>(1);
+  const [selectedId, setSelectedId] = useState<OnboardingOption["id"] | null>(null);
+  const [fullName, setFullName] = useState("");
+  const [email, setEmail] = useState("");
+  const [error, setError] = useState("");
+
+  useEffect(() => {
+    let active = true;
+
+    async function check() {
+      const client = getSupabaseBrowserClient();
+
+      if (!client) {
+        if (active) {
+          setError("Account setup is not available in this environment yet.");
+          setStatus("ready");
+        }
+        return;
+      }
+
+      const { data: sessionData, error: sessionError } = await client.auth.getSession();
+
+      if (!active) return;
+
+      if (sessionError) {
+        setError(describeOnboardingError(sessionError));
+        setStatus("ready");
+        return;
+      }
+
+      if (!sessionData.session?.user) {
+        router.replace("/login?next=/onboarding");
+        return;
+      }
+
+      setEmail(sessionData.session.user.email ?? "");
+
+      try {
+        const profile = await getProfileSummary(client, sessionData.session.user.id);
+
+        if (!active) return;
+
+        if (profile?.primary_role) {
+          const role = profile.primary_role as SelfServiceRole;
+          router.replace(role === "admin" ? "/account" : destinationForRole(role));
+          router.refresh();
+          return;
+        }
+
+        setFullName(profile?.full_name ?? "");
+      } catch {
+        if (active) {
+          setError("We couldn’t load your account details. Please refresh and try again.");
+        }
+      } finally {
+        if (active) setStatus("ready");
+      }
+    }
+
+    void check();
+
+    return () => {
+      active = false;
+    };
+  }, [router]);
+
+  const selected = ONBOARDING_OPTIONS.find((option) => option.id === selectedId) ?? null;
+
+  function continueToConfirm() {
+    setError("");
+
+    if (!selected) {
+      setError("Choose how you want to use TrueStay to continue.");
+      return;
+    }
+
+    setStep(2);
+  }
+
+  async function finish() {
+    if (!selected) {
+      setStep(1);
+      setError("Choose how you want to use TrueStay to continue.");
+      return;
+    }
+
+    const client = getSupabaseBrowserClient();
+
+    if (!client) {
+      setError("Account setup is not available in this environment yet.");
+      return;
+    }
+
+    setStatus("saving");
+    setError("");
+
+    try {
+      await completeRoleOnboarding(client, selected.role);
+    } catch (err) {
+      const code =
+        err && typeof err === "object" && "code" in err
+          ? String((err as { code?: unknown }).code ?? "")
+          : "";
+
+      // A retried request after a lost response is still a success.
+      if (code !== "23505") {
+        setError(describeOnboardingError(err));
+        setStatus("ready");
+        return;
+      }
+    }
+
+    if (selected.intent) {
+      // Preference only; never used for authorization.
+      await client.auth
+        .updateUser({ data: { housing_intent: selected.intent } })
+        .catch(() => undefined);
+    }
+
+    router.replace(destinationForRole(selected.role));
+    router.refresh();
+  }
+
+  async function signOut() {
+    const client = getSupabaseBrowserClient();
+    if (client) await client.auth.signOut();
+    router.replace("/");
+    router.refresh();
+  }
+
+  if (status === "checking") {
+    return (
+      <main className="auth-page">
+        <section className="auth-panel auth-standalone">
+          <p className="auth-eyebrow">TRUESTAY ONBOARDING</p>
+          <h1>Checking your account…</h1>
+          <p className="auth-description">This only takes a moment.</p>
+        </section>
+      </main>
+    );
+  }
+
+  return (
+    <main className="auth-page">
+      <header className="auth-topbar">
+        <Link className="auth-topbar-brand" href="/" aria-label="TrueStay home">
+          <Image
+            src="/brand/truestay-logo-dark.svg"
+            alt="TrueStay"
+            width={126}
+            height={38}
+            priority
+            unoptimized
+          />
+        </Link>
+        <Link className="auth-topbar-link" href="/">
+          Browse as guest
+        </Link>
+      </header>
+
+      <section className="auth-panel auth-panel-wide auth-standalone">
+        <div className="onboarding-progress" aria-label={`Step ${step} of 2`}>
+          <span className="active" />
+          <span className={step === 2 ? "active" : ""} />
+        </div>
+
+        {step === 1 ? (
+          <>
+            <p className="auth-eyebrow">ONE ACCOUNT, YOUR WAY</p>
+            <h1>How will you use TrueStay?</h1>
+            <p className="auth-description">
+              Choose your primary role. You can request additional roles later.
+            </p>
+
+            <div className="role-grid" role="group" aria-label="Choose your account type">
+              {ONBOARDING_OPTIONS.map((option) => {
+                const isSelected = option.id === selectedId;
+
+                return (
+                  <button
+                    type="button"
+                    key={option.id}
+                    className={`role-option ${isSelected ? "selected" : ""}`}
+                    onClick={() => {
+                      setSelectedId(option.id);
+                      setError("");
+                    }}
+                    aria-pressed={isSelected}
+                  >
+                    <span className="role-option-head">
+                      <span className="role-radio" aria-hidden="true">
+                        {isSelected ? "✓" : ""}
+                      </span>
+                      <span className="role-tag">{option.tag}</span>
+                    </span>
+                    <strong>{option.title}</strong>
+                    <span>{option.description}</span>
+                  </button>
+                );
+              })}
+            </div>
+
+            {error && (
+              <p className="auth-alert auth-error" role="alert" aria-live="polite">
+                {error}
+              </p>
+            )}
+
+            <button className="auth-submit" onClick={continueToConfirm} disabled={status === "saving"}>
+              Continue
+            </button>
+          </>
+        ) : (
+          <>
+            <p className="auth-eyebrow">CONFIRM YOUR ACCOUNT</p>
+            <h1>You’re almost set.</h1>
+            <p className="auth-description">
+              TrueStay will save this role to your profile. You can switch roles later from your
+              account.
+            </p>
+
+            <div className="onboarding-summary">
+              <div>
+                <span>Account type</span>
+                <strong>{selected?.title ?? roleDisplayName(selected?.role)}</strong>
+              </div>
+              <div>
+                <span>Role</span>
+                <strong>{roleDisplayName(selected?.role)}</strong>
+              </div>
+              {fullName && (
+                <div>
+                  <span>Name</span>
+                  <strong>{fullName}</strong>
+                </div>
+              )}
+              {email && (
+                <div>
+                  <span>Email</span>
+                  <strong>{email}</strong>
+                </div>
+              )}
+            </div>
+
+            {error && (
+              <p className="auth-alert auth-error" role="alert" aria-live="polite">
+                {error}
+              </p>
+            )}
+
+            <div className="onboarding-actions">
+              <button
+                type="button"
+                className="btn btn-secondary"
+                onClick={() => {
+                  setError("");
+                  setStep(1);
+                }}
+                disabled={status === "saving"}
+              >
+                Back
+              </button>
+              <button
+                type="button"
+                className="auth-submit"
+                onClick={() => void finish()}
+                disabled={status === "saving"}
+              >
+                {status === "saving" ? "Saving…" : "Finish setup"}
+              </button>
+            </div>
+          </>
+        )}
+
+        <button type="button" className="auth-text-button" onClick={() => void signOut()}>
+          Sign out
+        </button>
+      </section>
+    </main>
+  );
 }
