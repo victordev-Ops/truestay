@@ -10,7 +10,6 @@ import {
   BuildingIcon,
   CalendarIcon,
   ChatIcon,
-  ChevronDownIcon,
   ChevronRightIcon,
   CloseIcon,
   HelpIcon,
@@ -71,11 +70,9 @@ export function SiteHeader() {
   const [open, setOpen] = useState(false);
   const [activeHash, setActiveHash] = useState("");
   const [purpose, setPurpose] = useState<"sale" | "rent" | "">("");
-  const [propertiesOpen, setPropertiesOpen] = useState(false);
 
   const drawerRef = useRef<HTMLDivElement | null>(null);
   const closeButtonRef = useRef<HTMLButtonElement | null>(null);
-  const propertiesMenuRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
     const supabase = getSupabaseBrowserClient();
@@ -85,6 +82,7 @@ export function SiteHeader() {
       return;
     }
 
+    const client = supabase;
     let active = true;
     let loadedUserId: string | null = null;
 
@@ -107,7 +105,7 @@ export function SiteHeader() {
 
       loadedUserId = nextUser.id;
 
-      const { data } = await supabase
+      const { data } = await client
         .from("profiles")
         .select("full_name, primary_role")
         .eq("id", nextUser.id)
@@ -124,11 +122,11 @@ export function SiteHeader() {
       setAuthReady(true);
     }
 
-    void supabase.auth.getSession().then(({ data }) => {
+    void client.auth.getSession().then(({ data }) => {
       void applyUser(data.session?.user ?? null);
     });
 
-    const { data } = supabase.auth.onAuthStateChange((_event, session) => {
+    const { data } = client.auth.onAuthStateChange((_event, session) => {
       // Defer profile reads so we never call Supabase inside the auth callback
       // lock (avoids the documented deadlock risk).
       window.setTimeout(() => {
@@ -199,30 +197,7 @@ export function SiteHeader() {
 
   useEffect(() => {
     setOpen(false);
-    setPropertiesOpen(false);
   }, [pathname]);
-
-  useEffect(() => {
-    if (!propertiesOpen) return;
-
-    function handlePointerDown(event: MouseEvent) {
-      if (!propertiesMenuRef.current?.contains(event.target as Node)) {
-        setPropertiesOpen(false);
-      }
-    }
-
-    function handleKeyDown(event: KeyboardEvent) {
-      if (event.key === "Escape") setPropertiesOpen(false);
-    }
-
-    document.addEventListener("mousedown", handlePointerDown);
-    document.addEventListener("keydown", handleKeyDown);
-
-    return () => {
-      document.removeEventListener("mousedown", handlePointerDown);
-      document.removeEventListener("keydown", handleKeyDown);
-    };
-  }, [propertiesOpen]);
 
   useEffect(() => {
     if (!open) return;
@@ -294,6 +269,12 @@ export function SiteHeader() {
           icon: <KeyIcon />,
         },
         {
+          id: "commercial",
+          label: "Commercial Property",
+          href: "/properties?type=commercial",
+          icon: <BuildingIcon />,
+        },
+        {
           id: "featured",
           label: "Featured Properties",
           href: "/properties?view=featured",
@@ -362,7 +343,7 @@ export function SiteHeader() {
   } else if (pathname.startsWith("/services")) {
     activeId = "home-services";
   } else if (pathname.startsWith("/properties")) {
-    activeId = "properties";
+    activeId = purpose === "rent" ? "rent" : purpose === "sale" ? "buy" : "properties";
   } else if (pathname === "/") {
     if (activeHash === "available-properties" && purpose) {
       activeId = purpose;
@@ -383,33 +364,6 @@ export function SiteHeader() {
     setOpen(false);
     window.location.href = "/";
   }
-
-  const propertyMenu = [
-    {
-      id: "rent",
-      label: "Rent a home",
-      hint: "Apartments, houses and spaces for rent",
-      href: "/properties?purpose=rent",
-    },
-    {
-      id: "sale",
-      label: "Buy a property",
-      hint: "Properties currently listed for sale",
-      href: "/properties?purpose=sale",
-    },
-    {
-      id: "featured",
-      label: "Featured listings",
-      hint: "A curated view of recent approved properties",
-      href: "/properties?view=featured",
-    },
-    {
-      id: "search",
-      label: "Search all properties",
-      hint: "Filter by location, type and price",
-      href: "/properties",
-    },
-  ];
 
   return (
     <>
@@ -439,38 +393,18 @@ export function SiteHeader() {
           </Link>
 
           <nav className="header-nav" aria-label="Primary navigation">
-            <div className="header-menu" ref={propertiesMenuRef}>
-              <button
-                type="button"
-                className={`header-nav-link ${activeId === "properties" ? "active" : ""}`}
-                aria-expanded={propertiesOpen}
-                aria-haspopup="menu"
-                onClick={() => setPropertiesOpen((value) => !value)}
-              >
-                Properties
-                <ChevronDownIcon width={15} height={15} />
-              </button>
-
-              {propertiesOpen && (
-                <div className="header-menu-panel" role="menu">
-                  {propertyMenu.map((item) => (
-                    <Link
-                      key={item.id}
-                      href={item.href}
-                      role="menuitem"
-                      onClick={() => setPropertiesOpen(false)}
-                    >
-                      <span>
-                        <strong>{item.label}</strong>
-                        <span>{item.hint}</span>
-                      </span>
-                      <ChevronRightIcon width={16} height={16} />
-                    </Link>
-                  ))}
-                </div>
-              )}
-            </div>
-
+            <Link
+              className={`header-nav-link ${activeId === "sale" || activeId === "buy" ? "active" : ""}`}
+              href="/properties?purpose=sale"
+            >
+              Buy
+            </Link>
+            <Link
+              className={`header-nav-link ${activeId === "rent" ? "active" : ""}`}
+              href="/properties?purpose=rent"
+            >
+              Rent
+            </Link>
             <Link
               className={`header-nav-link ${activeId === "home-services" ? "active" : ""}`}
               href="/#home-services"
@@ -493,14 +427,29 @@ export function SiteHeader() {
 
           {signedIn ? (
             <div className="header-actions" aria-label="Account shortcuts">
-              <Link className="icon-button" href="/account#messages" aria-label="Messages">
+              <Link
+                className="icon-button header-icon-secondary"
+                href="/account#messages"
+                aria-label="Messages"
+              >
                 <ChatIcon width={21} height={21} />
               </Link>
-              <Link className="icon-button" href="/account#wallet" aria-label="Wallet and payments">
+              <Link
+                className="icon-button header-icon-secondary"
+                href="/account#wallet"
+                aria-label="Wallet and payments"
+              >
                 <WalletIcon width={21} height={21} />
               </Link>
               <Link className="header-avatar" href="/account" aria-label="Open your account">
                 <span aria-hidden="true">{initialsFor(user?.name ?? "", user?.email ?? null)}</span>
+              </Link>
+              <Link
+                className="header-cta header-post-cta"
+                href={canManageProperties ? "/account#properties" : "/signup"}
+              >
+                <PlusIcon width={15} height={15} />
+                <span>Post property</span>
               </Link>
             </div>
           ) : authReady ? (
@@ -508,8 +457,9 @@ export function SiteHeader() {
               <Link className="header-signin" href="/login">
                 Sign in
               </Link>
-              <Link className="header-cta" href="/signup">
-                Create account
+              <Link className="header-cta header-post-cta" href="/signup">
+                <PlusIcon width={15} height={15} />
+                <span>Post property</span>
               </Link>
             </div>
           ) : (

@@ -1,3 +1,4 @@
+import Link from "next/link";
 import {
   CheckShieldIcon,
   MapPinIcon,
@@ -20,41 +21,50 @@ export function PropertyCard({
   property: PublicProperty;
   compact?: boolean;
 }) {
+  const location =
+    [property.area, property.city, property.state].filter(Boolean).join(", ") ||
+    "Location available on request";
+
   return (
     <article className={`property-card ${compact ? "property-card-compact" : ""}`}>
-      <div className="property-placeholder" aria-hidden="true">
-        <span className="property-purpose">
-          {property.purpose === "rent" ? "For rent" : "For sale"}
-        </span>
-        <span className="property-type">{property.property_type.replaceAll("_", " ")}</span>
-      </div>
-      <div className="property-card-content">
-        <p className="property-location">
-          <MapPinIcon width={14} height={14} />
-          {[property.area, property.city, property.state].filter(Boolean).join(", ") ||
-            "Location available on request"}
-        </p>
-        <h3>{property.title}</h3>
-        {!compact && (
-          <p className="property-description">
-            {property.description || "Property details available on TrueStay."}
+      <Link
+        className="property-card-link"
+        href={`/properties/${property.slug}`}
+        aria-label={`View ${property.title} in ${location}`}
+      >
+        <div className="property-placeholder" aria-hidden="true">
+          <span className="property-purpose">
+            {property.purpose === "rent" ? "For rent" : "For sale"}
+          </span>
+          <span className="property-type">{property.property_type.replaceAll("_", " ")}</span>
+        </div>
+        <div className="property-card-content">
+          <p className="property-location">
+            <MapPinIcon width={14} height={14} />
+            {location}
           </p>
-        )}
-        <p className="property-price">
-          {formatPropertyPrice(property)}
-          <span>{property.purpose === "rent" ? " / rent" : " / sale"}</span>
-        </p>
-        <p className="property-meta">
-          {property.bedrooms ?? "—"} beds · {property.bathrooms ?? "—"} baths ·{" "}
-          {property.property_type.replaceAll("_", " ")}
-        </p>
-        <span className="verification-label">
-          <CheckShieldIcon width={14} height={14} />
-          {property.authorization_status === "verified"
-            ? "Authorization verified"
-            : "Authorization not verified"}
-        </span>
-      </div>
+          <h3>{property.title}</h3>
+          {!compact && (
+            <p className="property-description">
+              {property.description || "Property details available on TrueStay."}
+            </p>
+          )}
+          <p className="property-price">
+            {formatPropertyPrice(property)}
+            <span>{property.purpose === "rent" ? " / rent" : " / sale"}</span>
+          </p>
+          <p className="property-meta">
+            {property.bedrooms ?? "—"} beds · {property.bathrooms ?? "—"} baths ·{" "}
+            {property.property_type.replaceAll("_", " ")}
+          </p>
+          <span className="verification-label">
+            <CheckShieldIcon width={14} height={14} />
+            {property.authorization_status === "verified"
+              ? "Authorization verified"
+              : "Authorization not verified"}
+          </span>
+        </div>
+      </Link>
     </article>
   );
 }

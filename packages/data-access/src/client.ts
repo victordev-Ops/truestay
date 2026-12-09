@@ -39,6 +39,22 @@ function assertEnv(env: SupabaseEnv): void {
 }
 
 /**
+ * Anonymous, read-only client for public server-rendered pages.
+ * It never persists a session and must only be used for data already exposed
+ * through public views and grants.
+ */
+export function createPublicWebClient(env: SupabaseEnv): TrueStaySupabaseClient {
+  assertEnv(env);
+  return createSupabaseClient<Database>(env.url, env.publishableKey, {
+    auth: {
+      persistSession: false,
+      autoRefreshToken: false,
+      detectSessionInUrl: false,
+    },
+  });
+}
+
+/**
  * Browser client for Next.js client components.
  * Session persistence is cookie-based through @supabase/ssr.
  */
@@ -136,6 +152,23 @@ export async function listPublishedProperties(
   }
 
   return data ?? [];
+}
+
+export async function getPublishedPropertyBySlug(
+  client: TrueStaySupabaseClient,
+  slug: string,
+): Promise<PublicProperty | null> {
+  const { data, error } = await client
+    .from("public_properties")
+    .select("*")
+    .eq("slug", slug)
+    .maybeSingle();
+
+  if (error) {
+    throw error;
+  }
+
+  return data;
 }
 
 export async function getPropertyContact(

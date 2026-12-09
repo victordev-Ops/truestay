@@ -37,12 +37,13 @@ export default function AuthCallbackPage() {
       return;
     }
 
+    const supabase = client;
     const code = params.get("code");
     const next = safeNextPath(params.get("next"));
 
     async function run() {
       if (code) {
-        const { data, error } = await client.auth.exchangeCodeForSession(code);
+        const { data, error } = await supabase.auth.exchangeCodeForSession(code);
 
         if (!active) return;
 
@@ -63,7 +64,7 @@ export default function AuthCallbackPage() {
         }
 
         try {
-          const destination = await resolvePostAuthPath(client, data.session.user.id, { next });
+          const destination = await resolvePostAuthPath(supabase, data.session.user.id, { next });
           if (active) router.replace(destination);
         } catch {
           if (active) router.replace(next ?? "/");
@@ -73,13 +74,13 @@ export default function AuthCallbackPage() {
 
       // Already signed in (for example, an email confirmation link that was
       // opened a second time). Continue instead of showing a dead end.
-      const { data } = await client.auth.getSession();
+      const { data } = await supabase.auth.getSession();
 
       if (!active) return;
 
       if (data.session?.user) {
         try {
-          const destination = await resolvePostAuthPath(client, data.session.user.id, { next });
+          const destination = await resolvePostAuthPath(supabase, data.session.user.id, { next });
           if (active) router.replace(destination);
         } catch {
           if (active) router.replace(next ?? "/");

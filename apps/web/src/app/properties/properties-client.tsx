@@ -4,6 +4,11 @@ import { useEffect, useMemo, useState, type FormEvent } from "react";
 import { listPublishedProperties, type PublicProperty } from "@truestay/data-access";
 import { PropertyCard } from "@/components/property-card";
 import { SearchIcon } from "@/components/icons";
+import {
+  BEDROOM_OPTIONS,
+  BUDGET_OPTIONS,
+  PROPERTY_TYPE_OPTIONS,
+} from "@/lib/property-options";
 import { getSupabaseBrowserClient } from "@/lib/supabase-browser";
 
 type FeedState = "loading" | "ready" | "empty" | "error" | "missing-config";
@@ -16,25 +21,29 @@ const purposeOptions: { value: PurposeFilter; label: string }[] = [
   { value: "sale", label: "Buy" },
 ];
 
-function propertyTypeLabel(value: string): string {
-  return value.replaceAll("_", " ");
-}
-
 export function PropertiesClient() {
   const [properties, setProperties] = useState<PublicProperty[]>([]);
   const [feedState, setFeedState] = useState<FeedState>("loading");
   const [query, setQuery] = useState("");
   const [purpose, setPurpose] = useState<PurposeFilter>("all");
   const [propertyType, setPropertyType] = useState("all");
+  const [bedrooms, setBedrooms] = useState("all");
+  const [maxPrice, setMaxPrice] = useState("");
   const [viewMode, setViewMode] = useState<ViewMode>("all");
 
   useEffect(() => {
     const params = new URLSearchParams(window.location.search);
     const nextPurpose = params.get("purpose");
     const nextQuery = params.get("q");
+    const nextType = params.get("type");
+    const nextBedrooms = params.get("bedrooms");
+    const nextMaxPrice = params.get("max_price");
 
     if (nextPurpose === "rent" || nextPurpose === "sale") setPurpose(nextPurpose);
     if (nextQuery) setQuery(nextQuery);
+    if (nextType) setPropertyType(nextType);
+    if (nextBedrooms) setBedrooms(nextBedrooms);
+    if (nextMaxPrice) setMaxPrice(nextMaxPrice);
     if (params.get("view") === "featured") setViewMode("featured");
   }, []);
 
@@ -64,13 +73,10 @@ export function PropertiesClient() {
     };
   }, []);
 
-  const propertyTypes = useMemo(() => {
-    const values = new Set(properties.map((property) => property.property_type));
-    return Array.from(values).sort();
-  }, [properties]);
-
   const visibleProperties = useMemo(() => {
     const term = query.trim().toLowerCase();
+    const minimumBedrooms = bedrooms === "all" ? null : Number(bedrooms);
+    const maximumPrice = maxPrice ? Number(maxPrice) : null;
     let rows = properties;
 
     if (viewMode === "featured") {
@@ -81,6 +87,15 @@ export function PropertiesClient() {
     return rows.filter((property) => {
       if (purpose !== "all" && property.purpose !== purpose) return false;
       if (propertyType !== "all" && property.property_type !== propertyType) return false;
+
+      if (minimumBedrooms !== null && (property.bedrooms ?? 0) < minimumBedrooms) {
+        return false;
+      }
+
+      if (maximumPrice !== null && Number(property.price_minor) / 100 > maximumPrice) {
+        return false;
+      }
+
       if (!term) return true;
 
       return [
@@ -93,25 +108,31 @@ export function PropertiesClient() {
         .filter(Boolean)
         .some((value) => String(value).toLowerCase().includes(term));
     });
-  }, [properties, propertyType, purpose, query, viewMode]);
+  }, [bedrooms, maxPrice, properties, propertyType, purpose, query, viewMode]);
 
   function syncUrl(
     overrides: {
       query?: string;
       purpose?: PurposeFilter;
       propertyType?: string;
+      bedrooms?: string;
+      maxPrice?: string;
       viewMode?: ViewMode;
     } = {},
   ) {
     const nextQuery = overrides.query ?? query;
     const nextPurpose = overrides.purpose ?? purpose;
     const nextType = overrides.propertyType ?? propertyType;
+    const nextBedrooms = overrides.bedrooms ?? bedrooms;
+    const nextMaxPrice = overrides.maxPrice ?? maxPrice;
     const nextView = overrides.viewMode ?? viewMode;
     const params = new URLSearchParams();
 
     if (nextQuery.trim()) params.set("q", nextQuery.trim());
     if (nextPurpose !== "all") params.set("purpose", nextPurpose);
     if (nextType !== "all") params.set("type", nextType);
+    if (nextBedrooms !== "all") params.set("bedrooms", nextBedrooms);
+    if (nextMaxPrice) params.set("max_price", nextMaxPrice);
     if (nextView === "featured") params.set("view", "featured");
 
     const next = params.toString();
@@ -133,6 +154,8 @@ export function PropertiesClient() {
     setQuery("");
     setPurpose("all");
     setPropertyType("all");
+    setBedrooms("all");
+    setMaxPrice("");
     setViewMode("all");
     window.history.replaceState(null, "", window.location.pathname);
   }
@@ -146,7 +169,13 @@ export function PropertiesClient() {
           ? "Properties for sale"
           : "All properties";
 
-  const hasFilters = Boolean(query.trim()) || purpose !== "all" || propertyType !== "all" || viewMode === "featured";
+  const hasFilters =
+    Boolean(query.trim()) ||
+    purpose !== "all" ||
+    propertyType !== "all" ||
+    bedrooms !== "all" ||
+    Boolean(maxPrice) ||
+    viewMode === "featured";
 
   return (
     <section className="properties-content section-inner" aria-live="polite">
@@ -191,9 +220,45 @@ export function PropertiesClient() {
               }}
             >
               <option value="all">All types</option>
-              {propertyTypes.map((type) => (
-                <option value={type} key={type}>
-                  {propertyTypeLabel(type)}
+              {PROPERTY_TYPE_OPTIONS.map((type) => (
+                <option value={type.value} key={type.value}>
+                  {type.label}
+                </option>
+              ))}
+            </select>
+          </label>
+
+          <label className="properties-select">
+            <span className="sr-only">Filter by bedrooms</span>
+            <select
+              value={bedrooms}
+              onChange={(event) => {
+                setBedrooms(event.target.value);
+                syncUrl({ bedrooms: event.target.value });
+              }}
+            >
+              <option value="all">Any beds</option>
+              {BEDROOM_OPTIONS.map((option) => (
+                <option value={option.value} key={option.value}>
+                  {option.label}
+                </option>
+              ))}
+            </select>
+          </label>
+
+          <label className="properties-select">
+            <span className="sr-only">Filter by maximum budget</span>
+            <select
+              value={maxPrice}
+              onChange={(event) => {
+                setMaxPrice(event.target.value);
+                syncUrl({ maxPrice: event.target.value });
+              }}
+            >
+              <option value="">Any budget</option>
+              {BUDGET_OPTIONS.map((option) => (
+                <option value={option.value} key={option.value}>
+                  {option.label}
                 </option>
               ))}
             </select>

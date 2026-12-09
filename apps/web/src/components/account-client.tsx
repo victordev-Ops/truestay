@@ -66,11 +66,12 @@ export function AccountClient() {
       return;
     }
 
+    const client = supabase;
     let active = true;
 
     async function load() {
       try {
-        const { data: userData } = await supabase.auth.getUser();
+        const { data: userData } = await client.auth.getUser();
         if (!active) return;
 
         if (!userData.user) {
@@ -78,7 +79,7 @@ export function AccountClient() {
           return;
         }
 
-        const row = await getMyProfile(supabase);
+        const row = await getMyProfile(client);
         if (!active) return;
 
         setProfile(row);

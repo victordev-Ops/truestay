@@ -13,7 +13,6 @@ import {
   ONBOARDING_OPTIONS,
   roleDisplayName,
   type OnboardingOption,
-  type SelfServiceRole,
 } from "@truestay/types";
 import { destinationForRole } from "@/lib/auth";
 import { getSupabaseBrowserClient } from "@/lib/supabase-browser";
@@ -66,7 +65,7 @@ export default function OnboardingPage() {
         if (!active) return;
 
         if (profile?.primary_role) {
-          const role = profile.primary_role as SelfServiceRole;
+          const role = profile.primary_role;
           router.replace(role === "admin" ? "/account" : destinationForRole(role));
           router.refresh();
           return;
