@@ -7,6 +7,7 @@ import { useEffect, useRef, useState, type ReactNode } from "react";
 import { getSupabaseBrowserClient } from "@/lib/supabase-browser";
 import {
   ArrowRightIcon,
+  BellIcon,
   BuildingIcon,
   CalendarIcon,
   ChatIcon,
@@ -425,49 +426,56 @@ export function SiteHeader() {
 
           <div className="header-spacer" />
 
-          {signedIn ? (
-            <div className="header-actions" aria-label="Account shortcuts">
-              <Link
-                className="icon-button header-icon-secondary"
-                href="/account#messages"
-                aria-label="Messages"
-              >
-                <ChatIcon width={21} height={21} />
-              </Link>
-              <Link
-                className="icon-button header-icon-secondary"
-                href="/account#wallet"
-                aria-label="Wallet and payments"
-              >
-                <WalletIcon width={21} height={21} />
-              </Link>
-              <Link className="header-avatar" href="/account" aria-label="Open your account">
-                <span aria-hidden="true">{initialsFor(user?.name ?? "", user?.email ?? null)}</span>
-              </Link>
-              <Link
-                className="header-cta header-post-cta"
-                href={canManageProperties ? "/account#properties" : "/signup"}
-              >
-                <PlusIcon width={15} height={15} />
-                <span>Post property</span>
-              </Link>
-            </div>
-          ) : authReady ? (
-            <div className="header-auth">
-              <Link className="header-signin" href="/login">
-                Sign in
-              </Link>
-              <Link className="header-cta header-post-cta" href="/signup">
-                <PlusIcon width={15} height={15} />
-                <span>Post property</span>
-              </Link>
-            </div>
-          ) : (
-            <div className="header-actions header-loading" aria-hidden="true">
-              <span className="header-skeleton" />
-              <span className="header-skeleton header-skeleton-wide" />
-            </div>
-          )}
+          <div className="header-actions" aria-label="Account shortcuts">
+            <Link
+              className="icon-button"
+              href="/account#wallet"
+              aria-label="Wallet and payments"
+            >
+              <WalletIcon width={21} height={21} />
+            </Link>
+            <Link
+              className="icon-button"
+              href="/account"
+              aria-label="Notifications and account updates"
+            >
+              <BellIcon width={21} height={21} />
+            </Link>
+
+            {signedIn ? (
+              <>
+                <Link
+                  className="header-avatar header-desktop-only"
+                  href="/account"
+                  aria-label="Open your account"
+                >
+                  <span aria-hidden="true">{initialsFor(user?.name ?? "", user?.email ?? null)}</span>
+                </Link>
+                <Link
+                  className="header-cta header-post-cta header-desktop-only"
+                  href={canManageProperties ? "/account#properties" : "/signup"}
+                >
+                  <PlusIcon width={15} height={15} />
+                  <span>Post property</span>
+                </Link>
+              </>
+            ) : (
+              authReady && (
+                <>
+                  <Link className="header-signin header-desktop-only" href="/login">
+                    Sign in
+                  </Link>
+                  <Link
+                    className="header-cta header-post-cta header-desktop-only"
+                    href="/signup"
+                  >
+                    <PlusIcon width={15} height={15} />
+                    <span>Post property</span>
+                  </Link>
+                </>
+              )
+            )}
+          </div>
         </div>
       </header>
 

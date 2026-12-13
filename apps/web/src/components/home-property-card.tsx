@@ -1,0 +1,88 @@
+"use client";
+
+import Link from "next/link";
+import type { PublicProperty } from "@truestay/data-access";
+import {
+  BuildingIcon,
+  CheckShieldIcon,
+  HeartIcon,
+  MapPinIcon,
+} from "./icons";
+
+export function formatHomePropertyPrice(property: PublicProperty): string {
+  const currency = (property.currency || "NGN").trim();
+  return new Intl.NumberFormat("en-NG", {
+    style: "currency",
+    currency,
+    maximumFractionDigits: 0,
+  }).format(Number(property.price_minor) / 100);
+}
+
+export function HomePropertyCard({
+  property,
+  saved,
+  onToggleSave,
+}: {
+  property: PublicProperty;
+  saved: boolean;
+  onToggleSave: (id: string) => void;
+}) {
+  const location =
+    [property.area, property.city, property.state].filter(Boolean).join(", ") ||
+    "Location available on request";
+  const verified = property.authorization_status === "verified";
+  const title = property.title;
+  const category = property.property_type.replaceAll("_", " ");
+
+  return (
+    <article className="hp-property-card">
+      <Link
+        className="hp-property-link"
+        href={`/properties/${property.slug}`}
+        aria-label={`View ${title} in ${location}, ${category}${verified ? ", authorization verified" : ""}`}
+      >
+        <div className="hp-property-media" aria-hidden="true">
+          <span className="hp-property-purpose">
+            {property.purpose === "rent" ? "For rent" : "For sale"}
+          </span>
+          <span className="hp-property-type">
+            <BuildingIcon width={30} height={30} />
+            {property.property_type.replaceAll("_", " ")}
+          </span>
+          {verified && (
+            <span className="hp-property-verified">
+              <CheckShieldIcon width={12} height={12} />
+              Verified
+            </span>
+          )}
+        </div>
+
+        <div className="hp-property-body">
+          <p className="hp-property-location">
+            <MapPinIcon width={13} height={13} />
+            <span>{location}</span>
+          </p>
+          <h3>{title}</h3>
+          <p className="hp-property-price">
+            {formatHomePropertyPrice(property)}
+            <span>{property.purpose === "rent" ? " / rent" : " / sale"}</span>
+          </p>
+          <p className="hp-property-meta">
+            {property.bedrooms ?? "—"} beds · {property.bathrooms ?? "—"} baths
+          </p>
+        </div>
+      </Link>
+
+      <button
+        type="button"
+        className={`hp-save-button ${saved ? "is-saved" : ""}`}
+        aria-pressed={saved}
+        aria-label={saved ? `Remove ${title} from saved properties` : `Save ${title}`}
+        title={saved ? "Saved on this device" : "Save on this device"}
+        onClick={() => onToggleSave(property.id)}
+      >
+        <HeartIcon width={17} height={17} />
+      </button>
+    </article>
+  );
+}

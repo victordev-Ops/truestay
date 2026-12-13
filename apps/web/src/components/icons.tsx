@@ -335,3 +335,84 @@ export function CheckIcon(props: IconProps) {
     </Icon>
   );
 }
+
+export function BellIcon(props: IconProps) {
+  return (
+    <Icon {...props}>
+      <path d="M18 8.5a6 6 0 0 0-12 0c0 6.5-2.5 8.5-2.5 8.5h17S18 15 18 8.5z" />
+      <path d="M10.2 21a2 2 0 0 0 3.6 0" />
+    </Icon>
+  );
+}
+
+export function DropletIcon(props: IconProps) {
+  return (
+    <Icon {...props}>
+      <path d="M12 2.7 6.8 8.9a7.2 7.2 0 1 0 10.4 0z" />
+    </Icon>
+  );
+}
+
+export function SparklesIcon(props: IconProps) {
+  return (
+    <Icon {...props}>
+      <path d="m11 3 1.7 4.6L17.5 9l-4.8 1.4L11 15l-1.7-4.6L4.5 9l4.8-1.4z" />
+      <path d="m18 14 .9 2.3 2.3.9-2.3.9L18 20.4l-.9-2.3-2.3-.9 2.3-.9z" />
+    </Icon>
+  );
+}
+
+export function PaintIcon(props: IconProps) {
+  return (
+    <Icon {...props}>
+      <rect x="3" y="4" width="13" height="6" rx="1.5" />
+      <path d="M16 7h2.5A2.5 2.5 0 0 1 21 9.5v1A2.5 2.5 0 0 1 18.5 13H12" />
+      <path d="M12 13v3M10 16h4v5h-4z" />
+    </Icon>
+  );
+}
+
+export function SnowflakeIcon(props: IconProps) {
+  return (
+    <Icon {...props}>
+      <path d="M12 2.5v19M4.2 7l15.6 10M19.8 7 4.2 17" />
+      <path d="m9.5 4.2 2.5 2.3 2.5-2.3M9.5 19.8l2.5-2.3 2.5 2.3" />
+    </Icon>
+  );
+}
+
+export function HammerIcon(props: IconProps) {
+  return (
+    <Icon {...props}>
+      <path d="m13.4 4.1 6.5 6.5-2.6 2.6-6.5-6.5z" />
+      <path d="m11.8 8.6-8 8a2 2 0 0 0 0 2.8l.8.8a2 2 0 0 0 2.8 0l8-8" />
+      <path d="m4.8 4.2 3.4 3.4M15.4 2.5l3 3" />
+    </Icon>
+  );
+}
+
+export function SofaIcon(props: IconProps) {
+  return (
+    <Icon {...props}>
+      <path d="M5 11V8.5A3.5 3.5 0 0 1 8.5 5h7A3.5 3.5 0 0 1 19 8.5V11" />
+      <path d="M3 12.5a2 2 0 0 1 4 0V15h10v-2.5a2 2 0 0 1 4 0V18a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z" />
+      <path d="M6 20v1.5M18 20v1.5" />
+    </Icon>
+  );
+}
+
+export function HeartIcon(props: IconProps) {
+  return (
+    <Icon {...props}>
+      <path d="M20.8 5.6a5.2 5.2 0 0 0-7.4 0L12 7l-1.4-1.4a5.2 5.2 0 1 0-7.4 7.4L12 21l8.8-8a5.2 5.2 0 0 0 0-7.4z" />
+    </Icon>
+  );
+}
+
+export function FilterIcon(props: IconProps) {
+  return (
+    <Icon {...props}>
+      <path d="M4 6h16M7 12h10M10 18h4" />
+    </Icon>
+  );
+}
