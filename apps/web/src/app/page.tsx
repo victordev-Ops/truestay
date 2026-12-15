@@ -8,10 +8,7 @@ import { BottomNav } from "@/components/bottom-nav";
 import { HomePropertyCard } from "@/components/home-property-card";
 import {
   BuildingsArt,
-  InteriorArt,
   ListPropertyArt,
-  MovingArt,
-  PaymentsArt,
   VerifiedPropertyArt,
 } from "@/components/home-illustrations";
 import { IntroVideo } from "@/components/intro-video";
@@ -19,23 +16,10 @@ import { SiteFooter } from "@/components/site-footer";
 import { SiteHeader } from "@/components/site-header";
 import {
   ArrowRightIcon,
-  BoltIcon,
-  CalendarIcon,
   ChevronDownIcon,
-  CreditCardIcon,
-  DropletIcon,
   FilterIcon,
-  HammerIcon,
   MapPinIcon,
-  MoreIcon,
-  PaintIcon,
   SearchIcon,
-  ShieldIcon,
-  SnowflakeIcon,
-  SofaIcon,
-  SparklesIcon,
-  StarIcon,
-  WalletIcon,
 } from "@/components/icons";
 import { getSupabaseBrowserClient } from "@/lib/supabase-browser";
 import {
@@ -43,58 +27,13 @@ import {
   BUDGET_OPTIONS,
   PROPERTY_TYPE_OPTIONS,
 } from "@/lib/property-options";
+import { SERVICE_CATEGORIES } from "@/lib/service-catalog";
 
 type FeedState = "loading" | "ready" | "empty" | "error" | "missing-config";
 type FeedPurpose = "all" | "rent" | "sale";
 type SearchMode = "rent" | "sale" | "commercial";
 
 const SAVED_PROPERTIES_KEY = "truestay.home.saved-properties";
-
-const serviceCategories = [
-  { id: "plumbing", label: "Plumbing", icon: DropletIcon },
-  { id: "electrical", label: "Electrical", icon: BoltIcon },
-  { id: "cleaning", label: "Cleaning", icon: SparklesIcon },
-  { id: "painting", label: "Painting", icon: PaintIcon },
-  { id: "ac-repairs", label: "AC repairs", icon: SnowflakeIcon },
-  { id: "carpentry", label: "Carpentry", icon: HammerIcon },
-  { id: "interiors", label: "Interiors", icon: SofaIcon },
-  { id: "other", label: "More services", icon: MoreIcon },
-];
-
-const protectionFeatures = [
-  {
-    id: "rent-protection",
-    title: "Rent Protection",
-    copy: "Protection for eligible tenancies is planned, pending final policy terms.",
-    icon: ShieldIcon,
-    meta: "Planned",
-    variant: "featured",
-  },
-  {
-    id: "secure-payments",
-    title: "Secure Rent Payments",
-    copy: "Rent payment records are confirmed and reconciled securely.",
-    icon: CreditCardIcon,
-    meta: "Wallet records",
-    variant: "teal",
-  },
-  {
-    id: "verified-inspections",
-    title: "Verified Inspections",
-    copy: "Inspection records and QR confirmation stay traceable.",
-    icon: CalendarIcon,
-    meta: "Inspections",
-    variant: "amber",
-  },
-  {
-    id: "verified-reviews",
-    title: "Verified Reviews",
-    copy: "Feedback is tied to eligible completed interactions.",
-    icon: StarIcon,
-    meta: "Reviews",
-    variant: "plum",
-  },
-];
 
 export default function Home() {
   const router = useRouter();
@@ -267,7 +206,7 @@ export default function Home() {
               </span>
             </Link>
 
-            <Link className="hp-feature-card hp-feature-list" href="/signup">
+            <Link className="hp-feature-card hp-feature-list" href="/list-property">
               <div className="hp-feature-copy">
                 <h2>List Your Property</h2>
                 <p>Reach verified tenants and buyers.</p>
@@ -275,165 +214,15 @@ export default function Home() {
               <ListPropertyArt className="hp-feature-art" />
             </Link>
 
-            <Link
-              className="hp-feature-card hp-feature-verified"
-              href="/properties?view=featured"
-            >
+            <Link className="hp-feature-card hp-feature-bills" href="/bills">
               <div className="hp-feature-copy">
-                <h2>Verified Properties</h2>
-                <p>Discover trusted property listings.</p>
+                <h2>Rent &amp; Bills</h2>
+                <p>Rent and bill payments in one verified record.</p>
+                <span className="hp-feature-tag">Planned</span>
               </div>
               <VerifiedPropertyArt className="hp-feature-art" />
             </Link>
           </div>
-        </div>
-      </section>
-
-      <section className="hp-section hp-services-section" id="home-services" aria-labelledby="services-title">
-        <div className="hp-container">
-          <div className="hp-services-card">
-            <div className="hp-services-head">
-              <div className="hp-services-copy">
-                <p className="hp-eyebrow">ARTISAN MARKETPLACE</p>
-                <h2 id="services-title">Home Services</h2>
-                <p className="hp-services-sub">Cleaning, repairs and more for your home.</p>
-              </div>
-              <div className="hp-services-media">
-                <IntroVideo
-                  src="/media/truestay-home-services.webm"
-                  poster="/media/truestay-home-services-poster.webp"
-                  className="hp-services-video"
-                />
-              </div>
-            </div>
-
-            <div
-              className="hp-services-row"
-              role="group"
-              aria-label="Home service categories"
-              tabIndex={0}
-            >
-              {serviceCategories.map((service) => {
-                const ServiceIcon = service.icon;
-
-                return (
-                  <Link
-                    className="hp-service-card"
-                    href="/services"
-                    key={service.id}
-                    aria-label={`${service.label} services`}
-                  >
-                    <span className="hp-service-icon" aria-hidden="true">
-                      <ServiceIcon width={20} height={20} />
-                    </span>
-                    <span className="hp-service-label">{service.label}</span>
-                  </Link>
-                );
-              })}
-            </div>
-
-            <div className="hp-services-foot">
-              <span className="hp-services-note">Artisan marketplace is planned.</span>
-              <Link className="hp-inline-link" href="/services">
-                View all services
-                <ArrowRightIcon width={15} height={15} />
-              </Link>
-            </div>
-          </div>
-        </div>
-      </section>
-
-      <section className="hp-section hp-promos-section" aria-label="More home services">
-        <div className="hp-container hp-promo-grid">
-          <Link className="hp-promo-card hp-promo-interior" href="/services">
-            <div className="hp-promo-copy">
-              <h2>Interior Design</h2>
-              <p>Transform your living space</p>
-            </div>
-            <InteriorArt className="hp-promo-art" />
-            <ArcArrow />
-          </Link>
-
-          <Link className="hp-promo-card hp-promo-moving" href="/services">
-            <div className="hp-promo-copy">
-              <h2>Moving Services</h2>
-              <p>Find help for your relocation</p>
-            </div>
-            <MovingArt className="hp-promo-art" />
-            <ArcArrow />
-          </Link>
-        </div>
-      </section>
-
-      <section className="hp-section hp-payments-section" id="bills" aria-labelledby="payments-title">
-        <div className="hp-container">
-          <Link className="hp-payments-card" href="/bills">
-            <div className="hp-payments-copy">
-              <div className="hp-payments-heading">
-                <div>
-                  <p className="hp-eyebrow">MORE THAN PROPERTY</p>
-                  <h2 id="payments-title">Payments &amp; Utilities</h2>
-                </div>
-                <span className="hp-status-pill">Planned</span>
-              </div>
-              <p className="hp-payments-sub">
-                Airtime, mobile data, electricity and wallet services in one compact hub.
-              </p>
-              <div className="hp-pay-chips" aria-hidden="true">
-                <span>Airtime</span>
-                <span>Mobile data</span>
-                <span>Electricity</span>
-                <span>
-                  <WalletIcon width={13} height={13} />
-                  Wallet
-                </span>
-              </div>
-            </div>
-            <PaymentsArt className="hp-payments-art" />
-          </Link>
-        </div>
-      </section>
-
-      <section
-        className="hp-section hp-trust-section"
-        id="payments-protection"
-        aria-labelledby="trust-title"
-      >
-        <div className="hp-container">
-          <div className="hp-section-head">
-            <div>
-              <p className="hp-eyebrow">RENT PROTECTION &amp; TRUST</p>
-              <h2 id="trust-title">Protected at every step</h2>
-              <p>The safeguards TrueStay is building into eligible property journeys.</p>
-            </div>
-          </div>
-
-          <div className="hp-trust-grid">
-            {protectionFeatures.map((feature) => {
-              const FeatureIcon = feature.icon;
-
-              return (
-                <article
-                  className={`hp-trust-card hp-trust-${feature.variant}`}
-                  key={feature.id}
-                >
-                  <span className="hp-trust-icon" aria-hidden="true">
-                    <FeatureIcon width={19} height={19} />
-                  </span>
-                  <div>
-                    <h3>{feature.title}</h3>
-                    <p>{feature.copy}</p>
-                  </div>
-                  <span className="hp-trust-meta">{feature.meta}</span>
-                </article>
-              );
-            })}
-          </div>
-
-          <p className="hp-status-note">
-            These protection features are still being implemented. TrueStay will enable each one
-            only after provider and policy details are confirmed.
-          </p>
         </div>
       </section>
 
@@ -647,16 +436,62 @@ export default function Home() {
         </div>
       </section>
 
+      <section className="hp-section hp-services-section" id="home-services" aria-labelledby="services-title">
+        <div className="hp-container">
+          <div className="hp-services-card">
+            <div className="hp-services-head">
+              <div className="hp-services-copy">
+                <p className="hp-eyebrow">ARTISAN MARKETPLACE</p>
+                <h2 id="services-title">Home Services</h2>
+                <p className="hp-services-sub">Cleaning, repairs and more for your home.</p>
+              </div>
+              <div className="hp-services-media">
+                <IntroVideo
+                  src="/media/truestay-home-services.webm"
+                  poster="/media/truestay-home-services-poster.webp"
+                  className="hp-services-video"
+                />
+              </div>
+            </div>
+
+            <div
+              className="hp-services-row"
+              role="group"
+              aria-label="Home service categories"
+              tabIndex={0}
+            >
+              {SERVICE_CATEGORIES.map((service) => {
+                const ServiceIcon = service.icon;
+
+                return (
+                  <Link
+                    className="hp-service-card"
+                    href={`/services/${service.id}`}
+                    key={service.id}
+                    aria-label={`${service.label} services`}
+                  >
+                    <span className="hp-service-icon" aria-hidden="true">
+                      <ServiceIcon width={20} height={20} />
+                    </span>
+                    <span className="hp-service-label">{service.label}</span>
+                  </Link>
+                );
+              })}
+            </div>
+
+            <div className="hp-services-foot">
+              <span className="hp-services-note">Artisan marketplace is planned.</span>
+              <Link className="hp-inline-link" href="/services">
+                View all services
+                <ArrowRightIcon width={15} height={15} />
+              </Link>
+            </div>
+          </div>
+        </div>
+      </section>
+
       <SiteFooter />
       <BottomNav />
     </main>
-  );
-}
-
-function ArcArrow() {
-  return (
-    <span className="hp-promo-arrow" aria-hidden="true">
-      <ArrowRightIcon width={14} height={14} />
-    </span>
   );
 }

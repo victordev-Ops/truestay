@@ -27,13 +27,13 @@ export function SiteFooter() {
             <Link href="/properties?purpose=rent">Rent property</Link>
             <Link href="/properties?view=featured">Featured properties</Link>
             <Link href="/properties">Search properties</Link>
-            <Link href="/signup">Post your property</Link>
+            <Link href="/list-property">Post your property</Link>
           </div>
 
           <div className="footer-column">
             <h2>Services</h2>
             <Link href="/#home-services">Home services</Link>
-            <Link href="/#bills">Bills &amp; utilities</Link>
+            <Link href="/bills">Rent &amp; bill payments</Link>
             <Link href="/services">Artisan marketplace</Link>
           </div>
 
@@ -41,8 +41,8 @@ export function SiteFooter() {
             <h2>Help &amp; support</h2>
             <Link href="/account#messages">Messages</Link>
             <Link href="/account#bookings">Bookings &amp; inspections</Link>
-            <Link href="/#payments-protection">Payments &amp; protection</Link>
-            <Link href="/bills">Utility payments</Link>
+            <Link href="/bills">Rent &amp; bill payments</Link>
+            <Link href="/list-property">List your property</Link>
           </div>
         </div>
 

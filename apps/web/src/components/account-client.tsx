@@ -246,9 +246,9 @@ export function AccountClient() {
                   </a>
                 );
               })}
-              <Link href="/#home-services">
+              <Link href="/bills">
                 <ReceiptIcon width={18} height={18} />
-                Bills &amp; utilities
+                Rent &amp; bill payments
               </Link>
             </nav>
 

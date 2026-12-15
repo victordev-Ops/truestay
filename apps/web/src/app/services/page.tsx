@@ -5,30 +5,17 @@ import { SiteHeader } from "@/components/site-header";
 import {
   AlertIcon,
   ArrowRightIcon,
-  BoltIcon,
-  BuildingIcon,
   CheckIcon,
   CheckShieldIcon,
-  HomeIcon,
-  MoreIcon,
-  PlusIcon,
   WrenchIcon,
 } from "@/components/icons";
+import { SERVICE_CATEGORIES } from "@/lib/service-catalog";
 
 export const metadata: Metadata = {
   title: "Home services | TrueStay",
   description:
     "Find trusted artisans for plumbing, electrical repairs, painting, cleaning, carpentry and home installations on TrueStay.",
 };
-
-const services = [
-  { title: "Plumbing", description: "Leaks, fittings, pipes and water systems.", icon: WrenchIcon },
-  { title: "Electrical repairs", description: "Wiring, fixtures, faults and safety checks.", icon: BoltIcon },
-  { title: "Painting & finishing", description: "Interior and exterior painting, touch-ups and finishes.", icon: HomeIcon },
-  { title: "Cleaning", description: "Deep cleaning, move-in and move-out cleaning.", icon: BuildingIcon },
-  { title: "Carpentry & repairs", description: "Furniture, doors, cabinets and general repairs.", icon: PlusIcon },
-  { title: "Installations", description: "Fittings, appliances and property improvements.", icon: MoreIcon },
-];
 
 const steps = [
   {
@@ -90,19 +77,23 @@ export default function ServicesPage() {
         </div>
 
         <div className="module-card-grid">
-          {services.map((service) => {
+          {SERVICE_CATEGORIES.map((service) => {
             const ServiceIcon = service.icon;
             return (
-              <article className="module-card" key={service.title}>
+              <Link
+                className="module-card"
+                href={`/services/${service.id}`}
+                key={service.id}
+              >
                 <span className="module-card-icon" aria-hidden="true">
                   <ServiceIcon width={22} height={22} />
                 </span>
                 <div>
-                  <h3>{service.title}</h3>
-                  <p>{service.description}</p>
+                  <h3>{service.label}</h3>
+                  <p>{service.summary}</p>
                 </div>
                 <span className="module-card-status">Planned</span>
-              </article>
+              </Link>
             );
           })}
         </div>

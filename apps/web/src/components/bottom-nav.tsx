@@ -2,12 +2,11 @@
 
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { useEffect, useState } from "react";
 import {
   BuildingIcon,
   HomeIcon,
   ReceiptIcon,
-  ShieldIcon,
+  UserIcon,
   WrenchIcon,
 } from "./icons";
 
@@ -16,43 +15,25 @@ const items = [
   { id: "property", label: "Property", href: "/properties", icon: BuildingIcon },
   { id: "services", label: "Services", href: "/services", icon: WrenchIcon },
   { id: "bills", label: "Bill Payments", href: "/bills", icon: ReceiptIcon },
-  { id: "plans", label: "Plans", href: "/#payments-protection", icon: ShieldIcon },
+  { id: "account", label: "Account", href: "/account", icon: UserIcon },
 ] as const;
 
 /**
  * App-style fixed navigation for the mobile-first homepage.
  *
- * "Plans" currently points at the rent-protection section because TrueStay does
- * not have a dedicated plans product/pages yet. Change this destination only
- * when that product decision is approved and implemented.
+ * The former "Plans" destination pointed at the rent-protection section, which
+ * was removed from the homepage. It is replaced by a dedicated account entry so
+ * every tab still resolves to a real page.
  */
 export function BottomNav() {
   const pathname = usePathname();
-  const [hash, setHash] = useState("");
-
-  useEffect(() => {
-    function syncHash() {
-      setHash(window.location.hash.replace("#", ""));
-    }
-
-    syncHash();
-    window.addEventListener("hashchange", syncHash);
-
-    return () => window.removeEventListener("hashchange", syncHash);
-  }, [pathname]);
 
   function isActive(id: (typeof items)[number]["id"]) {
-    if (id === "home") {
-      return pathname === "/" && hash !== "payments-protection";
-    }
-
-    if (id === "plans") {
-      return pathname === "/" && hash === "payments-protection";
-    }
-
+    if (id === "home") return pathname === "/";
     if (id === "property") return pathname.startsWith("/properties");
     if (id === "services") return pathname.startsWith("/services");
     if (id === "bills") return pathname.startsWith("/bills");
+    if (id === "account") return pathname.startsWith("/account");
 
     return false;
   }
@@ -63,7 +44,6 @@ export function BottomNav() {
         {items.map((item) => {
           const ItemIcon = item.icon;
           const active = isActive(item.id);
-          const targetHash = item.href.includes("#") ? item.href.split("#")[1] ?? "" : "";
 
           return (
             <li key={item.id}>
@@ -71,7 +51,6 @@ export function BottomNav() {
                 className={`hp-bottom-link ${active ? "active" : ""}`}
                 href={item.href}
                 aria-current={active ? "page" : undefined}
-                onClick={() => setHash(targetHash)}
               >
                 <span className="hp-bottom-icon" aria-hidden="true">
                   <ItemIcon width={21} height={21} />

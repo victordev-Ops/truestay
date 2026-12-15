@@ -167,9 +167,7 @@ export function SiteHeader() {
     const sectionIds = [
       "home",
       "home-services",
-      "bills",
       "available-properties",
-      "payments-protection",
       "help",
       "about",
     ];
@@ -281,14 +279,14 @@ export function SiteHeader() {
           href: "/properties?view=featured",
           icon: <StarIcon />,
         },
-        { id: "post", label: "Post Your Property", href: "/signup", icon: <PlusIcon /> },
+        { id: "post", label: "Post Your Property", href: "/list-property", icon: <PlusIcon /> },
       ],
     },
     {
       label: "Services",
       items: [
         { id: "home-services", label: "Home Services", href: "/#home-services", icon: <WrenchIcon /> },
-        { id: "bills", label: "Bills & Utilities", href: "/#bills", icon: <ReceiptIcon /> },
+        { id: "bills", label: "Rent & Bill Payments", href: "/bills", icon: <ReceiptIcon /> },
         { id: "services", label: "Artisan Marketplace", href: "/services", icon: <WrenchIcon /> },
       ],
     },
@@ -353,6 +351,8 @@ export function SiteHeader() {
     }
   } else if (pathname.startsWith("/signup")) {
     activeId = "signup";
+  } else if (pathname.startsWith("/list-property")) {
+    activeId = "post";
   } else if (pathname.startsWith("/login")) {
     activeId = "login";
   } else {
@@ -414,7 +414,7 @@ export function SiteHeader() {
             </Link>
             <Link
               className={`header-nav-link ${activeId === "bills" ? "active" : ""}`}
-              href="/#bills"
+              href="/bills"
             >
               Bills &amp; Utilities
             </Link>
@@ -467,7 +467,7 @@ export function SiteHeader() {
                   </Link>
                   <Link
                     className="header-cta header-post-cta header-desktop-only"
-                    href="/signup"
+                    href="/list-property"
                   >
                     <PlusIcon width={15} height={15} />
                     <span>Post property</span>

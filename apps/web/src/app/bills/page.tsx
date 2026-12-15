@@ -8,6 +8,7 @@ import {
   BoltIcon,
   CheckIcon,
   GlobeIcon,
+  KeyIcon,
   MoreIcon,
   PhoneIcon,
   ReceiptIcon,
@@ -17,12 +18,13 @@ import {
 } from "@/components/icons";
 
 export const metadata: Metadata = {
-  title: "Bills & utility payments | TrueStay",
+  title: "Rent & bill payments | TrueStay",
   description:
-    "Airtime, mobile data, electricity, cable TV and internet payments are planned for the TrueStay bills and utility hub.",
+    "Rent obligations, airtime, mobile data, electricity, cable TV and internet payments are planned for the TrueStay rent and bills hub.",
 };
 
 const services = [
+  { id: "rent", title: "Rent payments", description: "Rent obligations and payment records, pending final provider and settlement terms.", icon: KeyIcon },
   { id: "airtime", title: "Airtime", description: "Top up mobile airtime for any supported network.", icon: PhoneIcon },
   { id: "mobile-data", title: "Mobile data", description: "Buy data bundles for supported networks.", icon: WifiIcon },
   { id: "electricity", title: "Electricity", description: "Pay electricity bills and keep the receipt.", icon: BoltIcon },
@@ -54,11 +56,11 @@ export default function BillsPage() {
       <section className="module-hero">
         <div className="section-inner module-hero-inner">
           <div>
-            <p className="eyebrow">BILLS &amp; UTILITY PAYMENTS</p>
-            <h1>One place for the bills that keep home running.</h1>
+            <p className="eyebrow">RENT &amp; BILL PAYMENTS</p>
+            <h1>Rent and household bills, in one verified record.</h1>
             <p>
-              Airtime, mobile data, electricity, cable TV and internet subscriptions will sit
-              alongside your property activity on TrueStay.
+              Rent obligations, airtime, mobile data, electricity, cable TV and internet
+              subscriptions will sit alongside your property activity on TrueStay.
             </p>
           </div>
           <span className="module-hero-icon" aria-hidden="true">
@@ -73,17 +75,18 @@ export default function BillsPage() {
             <AlertIcon width={20} height={20} />
           </span>
           <div>
-            <strong>Utility payments are not live yet.</strong>
+            <strong>Rent and utility payments are not live yet.</strong>
             <p>
-              No bills payment provider is connected in this environment. TrueStay will only display
-              providers and services that the backend actually supports.
+              No payment provider is connected in this environment. TrueStay will only display
+              providers and services that the backend actually supports, and the final rent
+              payment and settlement arrangement is still unresolved.
             </p>
           </div>
         </div>
 
         <div className="module-section-heading">
           <p className="eyebrow">PLANNED SERVICES</p>
-          <h2>What the bills hub will cover</h2>
+          <h2>What the rent and bills hub will cover</h2>
           <p>
             Each service will follow the same verified payment flow: provider confirmation, stored
             references and a clear receipt.
@@ -157,8 +160,8 @@ export default function BillsPage() {
           <Link className="btn btn-secondary" href="/#home">
             Back to TrueStay home
           </Link>
-          <Link className="btn btn-text" href="/#payments-protection">
-            See how payments are protected
+          <Link className="btn btn-text" href="/#available-properties">
+            Discover properties
           </Link>
         </div>
       </section>
