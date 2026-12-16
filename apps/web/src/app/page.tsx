@@ -214,8 +214,8 @@ export default function Home() {
       <section className="hp-hero" id="home" aria-labelledby="hero-title">
         <div className="hp-container hp-intro-grid">
           <div className="hp-hero-copy">
-            <p className="hp-eyebrow">NIGERIA&apos;S PROPERTY &amp; HOME PLATFORM</p>
-            <h1 id="hero-title">Find Your Perfect Property</h1>
+            
+            <h1 id="hero-title">Find Your Perfect Home</h1>
             <div className="hp-hero-media">
               <IntroVideo
                 src="/media/truestay-hero.webm"
@@ -265,7 +265,7 @@ export default function Home() {
         <div className="hp-container">
           <div className="hp-section-head hp-section-head-row">
             <div>
-              <h2 id="discover-title">Properties available on TrueStay</h2>
+              <h2 id="discover-title">Properties available now</h2>
             </div>
             <Link className="hp-inline-link hp-inline-link-strong" href={viewAllHref}>
               View all
