@@ -78,6 +78,18 @@ The web and mobile auth screens include **Continue with Google** through Supabas
 
 Never commit Google client secrets or other provider credentials. Production provider configuration requires project-owner authorization.
 
+### Supabase Auth dashboard configuration required
+
+The web and mobile clients call Supabase Auth directly and do not hardcode production URLs: web callbacks are built from the current browser origin (`/auth/callback`), and native mobile callbacks use the `truestay://auth/callback` deep link (including `?next=/reset-password` for password recovery). The hosted Supabase project must be configured by the project owner as follows:
+
+1. **Authentication → URL Configuration**: set the production Site URL and add explicit Redirect URLs for every deployed web origin (`https://<web-origin>/auth/callback`), local development (`http://localhost:3000/auth/callback`, `http://localhost:5173/auth/callback`), and the mobile scheme (`truestay://auth/callback`). Avoid broad wildcards in production.
+2. **Authentication → Providers → Email**: enable email confirmation for sign-up so clickable email links establish the callback session before onboarding. Keep email-change confirmation enabled so a new sign-in email becomes active only after the user confirms it; the account screen never writes the auth email through `public.profiles`.
+3. **Email templates**: keep the confirmation, recovery, and email-change templates using the Supabase confirmation URL so the configured `redirectTo` callback is preserved.
+4. **Password security**: enable leaked-password protection (HaveIBeenPwned check) and the desired minimum password length (the clients enforce at least 8 characters as a baseline). If **Secure password change** / reauthentication is enabled, users may be asked to sign in again before changing a password; the UI surfaces that guidance instead of bypassing it.
+5. **Session settings**: keep refresh-token rotation enabled and use a reasonable JWT expiry. Native mobile relies on persisted PKCE session storage and processes `truestay://auth/callback` deep links.
+
+The migration `supabase/migrations/20261216000100_auth_profile_recovery_and_hardening.sql` adds a restricted `ensure_own_profile` RPC and hardens onboarding/trigger function grants. It is committed as a migration only; apply it to the hosted project through the approved migration process before relying on profile recovery. Dashboard settings cannot be created by repository migrations and must be verified in the Supabase dashboard.
+
 Run available workspace checks:
 
 ```bash

@@ -212,6 +212,9 @@ importers:
       '@truestay/design-system':
         specifier: workspace:*
         version: link:../../packages/design-system
+      '@truestay/types':
+        specifier: workspace:*
+        version: link:../../packages/types
       react:
         specifier: ^19.0.0
         version: 19.3.1

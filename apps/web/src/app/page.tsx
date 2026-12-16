@@ -16,37 +16,60 @@ import { SiteFooter } from "@/components/site-footer";
 import { SiteHeader } from "@/components/site-header";
 import {
   ArrowRightIcon,
-  ChevronDownIcon,
-  FilterIcon,
+  KeyIcon,
   MapPinIcon,
-  SearchIcon,
+  PhoneIcon,
+  TvIcon,
+  WifiIcon,
 } from "@/components/icons";
-import { getSupabaseBrowserClient } from "@/lib/supabase-browser";
 import {
-  BEDROOM_OPTIONS,
-  BUDGET_OPTIONS,
-  PROPERTY_TYPE_OPTIONS,
-} from "@/lib/property-options";
+  PropertySearch,
+  type PropertySearchMode,
+} from "@/components/property-search";
+import { getSupabaseBrowserClient } from "@/lib/supabase-browser";
 import { SERVICE_CATEGORIES } from "@/lib/service-catalog";
 
 type FeedState = "loading" | "ready" | "empty" | "error" | "missing-config";
-type FeedPurpose = "all" | "rent" | "sale";
-type SearchMode = "rent" | "sale" | "commercial";
 
 const SAVED_PROPERTIES_KEY = "truestay.home.saved-properties";
+
+const HOME_BILL_SERVICES = [
+  {
+    href: "/bills#mobile-data",
+    label: "Data",
+    detail: "Mobile data bundles",
+    icon: WifiIcon,
+  },
+  {
+    href: "/bills#airtime",
+    label: "Airtime",
+    detail: "Mobile top-ups",
+    icon: PhoneIcon,
+  },
+  {
+    href: "/bills#cable-tv",
+    label: "DSTV subscriptions",
+    detail: "Cable TV renewals",
+    icon: TvIcon,
+  },
+  {
+    href: "/bills#rent",
+    label: "Rent payments",
+    detail: "Rent obligations and receipts",
+    icon: KeyIcon,
+  },
+] as const;
 
 export default function Home() {
   const router = useRouter();
   const [properties, setProperties] = useState<PublicProperty[]>([]);
   const [feedState, setFeedState] = useState<FeedState>("loading");
-  const [feedPurpose, setFeedPurpose] = useState<FeedPurpose>("all");
 
-  const [searchMode, setSearchMode] = useState<SearchMode>("rent");
+  const [searchMode, setSearchMode] = useState<PropertySearchMode>("rent");
   const [query, setQuery] = useState("");
   const [propertyType, setPropertyType] = useState("all");
   const [bedrooms, setBedrooms] = useState("all");
   const [maxPrice, setMaxPrice] = useState("");
-  const [filtersOpen, setFiltersOpen] = useState(false);
   const [savedIds, setSavedIds] = useState<string[]>([]);
 
   useEffect(() => {
@@ -59,11 +82,9 @@ export default function Home() {
       setPropertyType("commercial");
     } else if (purpose === "rent" || purpose === "sale") {
       setSearchMode(purpose);
-      setFeedPurpose(purpose);
     }
 
     if (type && type !== "commercial") setPropertyType(type);
-    if (purpose === "rent" || purpose === "sale") setFeedPurpose(purpose);
   }, []);
 
   useEffect(() => {
@@ -119,15 +140,28 @@ export default function Home() {
   const visibleProperties = useMemo(
     () =>
       properties
-        .filter((property) => feedPurpose === "all" || property.purpose === feedPurpose)
+        .filter((property) => {
+          if (searchMode === "commercial") {
+            return property.property_type === "commercial";
+          }
+
+          if (property.purpose !== searchMode) return false;
+          if (propertyType !== "all" && property.property_type !== propertyType) {
+            return false;
+          }
+
+          return true;
+        })
         .slice(0, 8),
-    [feedPurpose, properties],
+    [properties, propertyType, searchMode],
   );
 
   const viewAllHref =
-    feedPurpose === "all" ? "/properties" : `/properties?purpose=${feedPurpose}`;
+    searchMode === "commercial"
+      ? "/properties?type=commercial"
+      : `/properties?purpose=${searchMode}`;
 
-  function selectSearchMode(next: SearchMode) {
+  function selectSearchMode(next: PropertySearchMode) {
     setSearchMode(next);
 
     if (next === "commercial") {
@@ -182,9 +216,6 @@ export default function Home() {
           <div className="hp-hero-copy">
             <p className="hp-eyebrow">NIGERIA&apos;S PROPERTY &amp; HOME PLATFORM</p>
             <h1 id="hero-title">Find Your Perfect Property</h1>
-            <p className="hp-hero-lede">
-              Rent, buy, pay bills and find trusted help for your home — all in one place.
-            </p>
             <div className="hp-hero-media">
               <IntroVideo
                 src="/media/truestay-hero.webm"
@@ -234,9 +265,7 @@ export default function Home() {
         <div className="hp-container">
           <div className="hp-section-head hp-section-head-row">
             <div>
-              <p className="hp-eyebrow">PROPERTY DISCOVERY</p>
-              <h2 id="discover-title">Discover Properties</h2>
-              <p>Recent rentals, homes for sale and properties by location.</p>
+              <h2 id="discover-title">Properties available on TrueStay</h2>
             </div>
             <Link className="hp-inline-link hp-inline-link-strong" href={viewAllHref}>
               View all
@@ -244,135 +273,20 @@ export default function Home() {
             </Link>
           </div>
 
-          <form className="hp-search" onSubmit={handleSearchSubmit}>
-            <div className="hp-search-tabs" role="group" aria-label="Choose property search type">
-              {(["rent", "sale", "commercial"] as const).map((mode) => (
-                <button
-                  key={mode}
-                  type="button"
-                  className={searchMode === mode ? "active" : ""}
-                  aria-pressed={searchMode === mode}
-                  onClick={() => selectSearchMode(mode)}
-                >
-                  {mode === "sale" ? "Buy" : mode === "rent" ? "Rent" : "Commercial"}
-                </button>
-              ))}
-            </div>
-
-            <div className="hp-search-bar">
-              <div className="hp-search-field">
-                <MapPinIcon width={18} height={18} />
-                <label className="sr-only" htmlFor="home-location">
-                  City, area or estate
-                </label>
-                <input
-                  id="home-location"
-                  type="search"
-                  value={query}
-                  onChange={(event) => setQuery(event.target.value)}
-                  placeholder="City, area or estate"
-                  autoComplete="off"
-                />
-              </div>
-              <button className="hp-search-submit" type="submit">
-                <SearchIcon width={17} height={17} />
-                Search
-              </button>
-              <button
-                className="hp-filter-toggle"
-                type="button"
-                aria-expanded={filtersOpen}
-                aria-controls="home-search-filters"
-                onClick={() => setFiltersOpen((current) => !current)}
-              >
-                <FilterIcon width={17} height={17} />
-                Filters
-                <ChevronDownIcon
-                  className={filtersOpen ? "is-open" : ""}
-                  width={15}
-                  height={15}
-                />
-              </button>
-            </div>
-
-            <div
-              className={`hp-search-filters ${filtersOpen ? "is-open" : ""}`}
-              id="home-search-filters"
-              hidden={!filtersOpen}
-            >
-              <div className="hp-search-select">
-                <label htmlFor="home-property-type">Property type</label>
-                <select
-                  id="home-property-type"
-                  value={searchMode === "commercial" ? "commercial" : propertyType}
-                  onChange={(event) => setPropertyType(event.target.value)}
-                  disabled={searchMode === "commercial"}
-                >
-                  <option value="all">Any type</option>
-                  {PROPERTY_TYPE_OPTIONS.map((option) => (
-                    <option value={option.value} key={option.value}>
-                      {option.label}
-                    </option>
-                  ))}
-                </select>
-              </div>
-
-              <div className="hp-search-select">
-                <label htmlFor="home-bedrooms">Bedrooms</label>
-                <select
-                  id="home-bedrooms"
-                  value={bedrooms}
-                  onChange={(event) => setBedrooms(event.target.value)}
-                >
-                  <option value="all">Any beds</option>
-                  {BEDROOM_OPTIONS.map((option) => (
-                    <option value={option.value} key={option.value}>
-                      {option.label}
-                    </option>
-                  ))}
-                </select>
-              </div>
-
-              <div className="hp-search-select">
-                <label htmlFor="home-budget">Maximum budget</label>
-                <select
-                  id="home-budget"
-                  value={maxPrice}
-                  onChange={(event) => setMaxPrice(event.target.value)}
-                >
-                  <option value="">Any budget</option>
-                  {BUDGET_OPTIONS.map((option) => (
-                    <option value={option.value} key={option.value}>
-                      {option.label}
-                    </option>
-                  ))}
-                </select>
-              </div>
-            </div>
-          </form>
-
-          <div className="hp-feed-toolbar">
-            <div className="hp-feed-tabs" role="group" aria-label="Filter properties by purpose">
-              {(["all", "rent", "sale"] as const).map((value) => (
-                <button
-                  key={value}
-                  type="button"
-                  className={feedPurpose === value ? "active" : ""}
-                  aria-pressed={feedPurpose === value}
-                  onClick={() => setFeedPurpose(value)}
-                >
-                  {value === "all" ? "All" : value === "rent" ? "Rent" : "Buy"}
-                </button>
-              ))}
-            </div>
-            <span className="hp-feed-caption">
-              {feedPurpose === "all"
-                ? "Recently added"
-                : feedPurpose === "rent"
-                  ? "Rentals"
-                  : "For sale"}
-            </span>
-          </div>
+          <PropertySearch
+            idPrefix="home"
+            mode={searchMode}
+            onModeChange={selectSearchMode}
+            query={query}
+            onQueryChange={setQuery}
+            propertyType={propertyType}
+            onPropertyTypeChange={setPropertyType}
+            bedrooms={bedrooms}
+            onBedroomsChange={setBedrooms}
+            maxPrice={maxPrice}
+            onMaxPriceChange={setMaxPrice}
+            onSubmit={handleSearchSubmit}
+          />
 
           {cities.length > 0 && (
             <div className="hp-city-row">
@@ -437,20 +351,21 @@ export default function Home() {
       </section>
 
       <section className="hp-section hp-services-section" id="home-services" aria-labelledby="services-title">
-        <div className="hp-container">
+        <div className="hp-container hp-services-stage">
+          <div className="hp-services-media">
+            <IntroVideo
+              src="/media/truestay-home-services.webm"
+              poster="/media/truestay-home-services-poster.webp"
+              className="hp-services-video"
+            />
+          </div>
+
           <div className="hp-services-card">
             <div className="hp-services-head">
               <div className="hp-services-copy">
                 <p className="hp-eyebrow">ARTISAN MARKETPLACE</p>
                 <h2 id="services-title">Home Services</h2>
                 <p className="hp-services-sub">Cleaning, repairs and more for your home.</p>
-              </div>
-              <div className="hp-services-media">
-                <IntroVideo
-                  src="/media/truestay-home-services.webm"
-                  poster="/media/truestay-home-services-poster.webp"
-                  className="hp-services-video"
-                />
               </div>
             </div>
 
@@ -483,6 +398,58 @@ export default function Home() {
               <span className="hp-services-note">Artisan marketplace is planned.</span>
               <Link className="hp-inline-link" href="/services">
                 View all services
+                <ArrowRightIcon width={15} height={15} />
+              </Link>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <section className="hp-section hp-bills-section" id="home-bills" aria-labelledby="home-bills-title">
+        <div className="hp-container">
+          <div className="hp-bills-card">
+            <div className="hp-bills-head">
+              <div className="hp-services-copy">
+                <p className="hp-eyebrow">BILLS &amp; UTILITIES</p>
+                <h2 id="home-bills-title">Bills &amp; Payments</h2>
+                <p className="hp-services-sub">
+                  Data, airtime, DSTV subscriptions and rent payments in one place.
+                </p>
+              </div>
+              <Link className="hp-inline-link" href="/bills">
+                View bills
+                <ArrowRightIcon width={15} height={15} />
+              </Link>
+            </div>
+
+            <div className="hp-bills-grid" role="list" aria-label="Bill payment categories">
+              {HOME_BILL_SERVICES.map((service) => {
+                const BillIcon = service.icon;
+
+                return (
+                  <Link
+                    className="hp-bill-card"
+                    href={service.href}
+                    key={service.label}
+                    role="listitem"
+                  >
+                    <span className="hp-bill-icon" aria-hidden="true">
+                      <BillIcon width={19} height={19} />
+                    </span>
+                    <span className="hp-bill-copy">
+                      <strong>{service.label}</strong>
+                      <span>{service.detail}</span>
+                      <span className="hp-bill-status">Planned</span>
+                    </span>
+                  </Link>
+                );
+              })}
+            </div>
+
+            <div className="hp-services-foot">
+              <span className="hp-services-note">Bill payments are planned and not live yet.</span>
+              <Link className="hp-inline-link" href="/bills">
+                Explore bills
                 <ArrowRightIcon width={15} height={15} />
               </Link>
             </div>

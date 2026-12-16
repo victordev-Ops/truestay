@@ -17,7 +17,6 @@ export default function PropertiesPage() {
       <section className="properties-hero">
         <div className="section-inner properties-hero-inner">
           <div>
-            <p className="eyebrow">PROPERTY DISCOVERY</p>
             <h1>Find your next property on TrueStay.</h1>
             <p>
               Search rentals and properties for sale, compare locations and keep your property

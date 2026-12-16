@@ -160,6 +160,9 @@ a { color: inherit; }
 .mobile-property-content > span { color: #787676; font-size: 11px; }
 
 /* Auth / onboarding — compact, consistent with the TrueStay homepage. */
+.mobile-header-actions button.mobile-status { border: 0; font-family: inherit; cursor: pointer; }
+.mobile-account-card .mobile-auth-form { padding-top: 12px; border-top: 1px solid var(--ts-border); }
+.mobile-account-card .mobile-auth-form + .mobile-auth-form { margin-top: 4px; }
 .mobile-auth {
   min-height: 100vh;
   display: grid;

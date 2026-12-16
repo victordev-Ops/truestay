@@ -1,7 +1,13 @@
+"use client";
+
 import Image from "next/image";
 import Link from "next/link";
+import { useState } from "react";
+import { ChevronDownIcon } from "./icons";
 
 export function SiteFooter() {
+  const [exploreOpen, setExploreOpen] = useState(true);
+
   return (
     <footer className="site-footer" id="site-footer">
       <div className="site-footer-inner">
@@ -16,18 +22,35 @@ export function SiteFooter() {
               className="footer-logo"
             />
             <p>
-              A Nigeria-focused property marketplace connecting tenants, buyers, landlords, agents
-              and artisans through one trusted platform.
+              A property marketplace connecting people to discover, buy and sell homes with
+              trusted landlords, agents and home service providers.
             </p>
           </div>
 
           <div className="footer-column">
-            <h2>Explore</h2>
-            <Link href="/properties?purpose=sale">Buy property</Link>
-            <Link href="/properties?purpose=rent">Rent property</Link>
-            <Link href="/properties?view=featured">Featured properties</Link>
-            <Link href="/properties">Search properties</Link>
-            <Link href="/list-property">Post your property</Link>
+            <h2>
+              <button
+                type="button"
+                className="footer-toggle"
+                aria-expanded={exploreOpen}
+                aria-controls="footer-explore-links"
+                onClick={() => setExploreOpen((current) => !current)}
+              >
+                Explore Property
+                <ChevronDownIcon
+                  className={exploreOpen ? "is-open" : ""}
+                  width={14}
+                  height={14}
+                />
+              </button>
+            </h2>
+            <div className="footer-links" id="footer-explore-links" hidden={!exploreOpen}>
+              <Link href="/properties?purpose=sale">Buy property</Link>
+              <Link href="/properties?purpose=rent">Rent property</Link>
+              <Link href="/properties?view=featured">Featured properties</Link>
+              <Link href="/properties">Search properties</Link>
+              <Link href="/list-property">Post your property</Link>
+            </div>
           </div>
 
           <div className="footer-column">

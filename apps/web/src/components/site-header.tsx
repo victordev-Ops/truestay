@@ -2,8 +2,9 @@
 
 import Image from "next/image";
 import Link from "next/link";
-import { usePathname } from "next/navigation";
+import { usePathname, useRouter } from "next/navigation";
 import { useEffect, useRef, useState, type ReactNode } from "react";
+import { describeAuthError, signOutCurrentUser } from "@truestay/data-access";
 import { getSupabaseBrowserClient } from "@/lib/supabase-browser";
 import {
   ArrowRightIcon,
@@ -66,11 +67,14 @@ function initialsFor(name: string, email: string | null): string {
 
 export function SiteHeader() {
   const pathname = usePathname();
+  const router = useRouter();
   const [user, setUser] = useState<SessionUser | null>(null);
   const [authReady, setAuthReady] = useState(false);
   const [open, setOpen] = useState(false);
   const [activeHash, setActiveHash] = useState("");
   const [purpose, setPurpose] = useState<"sale" | "rent" | "">("");
+  const [signingOut, setSigningOut] = useState(false);
+  const [signOutError, setSignOutError] = useState("");
 
   const drawerRef = useRef<HTMLDivElement | null>(null);
   const closeButtonRef = useRef<HTMLButtonElement | null>(null);
@@ -361,9 +365,26 @@ export function SiteHeader() {
 
   async function signOut() {
     const client = getSupabaseBrowserClient();
-    if (client) await client.auth.signOut();
-    setOpen(false);
-    window.location.href = "/";
+    if (!client) {
+      setSignOutError("We couldn’t sign you out right now. Please try again.");
+      return;
+    }
+
+    setSigningOut(true);
+    setSignOutError("");
+    try {
+      await signOutCurrentUser(client);
+      setOpen(false);
+      router.replace("/");
+      router.refresh();
+    } catch (error) {
+      // Keep the signed-in header state visible when sign-out fails.
+      setSignOutError(
+        describeAuthError(error, "We couldn’t sign you out. Check your connection and try again."),
+      );
+    } finally {
+      setSigningOut(false);
+    }
   }
 
   return (
@@ -576,10 +597,22 @@ export function SiteHeader() {
 
         <div className="drawer-foot">
           {signedIn ? (
-            <button type="button" className="drawer-signout" onClick={() => void signOut()}>
-              <LogOutIcon width={18} height={18} />
-              Sign out
-            </button>
+            <>
+              {signOutError && (
+                <p className="auth-alert auth-error" role="alert">
+                  {signOutError}
+                </p>
+              )}
+              <button
+                type="button"
+                className="drawer-signout"
+                onClick={() => void signOut()}
+                disabled={signingOut}
+              >
+                <LogOutIcon width={18} height={18} />
+                {signingOut ? "Signing out…" : "Sign out"}
+              </button>
+            </>
           ) : (
             <p className="drawer-foot-note">Find homes. Manage property life. Connect with trusted people.</p>
           )}

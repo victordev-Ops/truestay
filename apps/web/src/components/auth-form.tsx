@@ -3,8 +3,17 @@
 import Image from "next/image";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useState, type FormEvent } from "react";
-import { describeAuthError, signInWithGoogle } from "@truestay/data-access";
+import { useEffect, useState, type FormEvent } from "react";
+import {
+  describeAuthError,
+  isAuthSessionMissingError,
+  requestPasswordReset,
+  signInWithEmail,
+  signInWithGoogle,
+  signOutCurrentUser,
+  signUpWithEmail,
+  updatePassword,
+} from "@truestay/data-access";
 import {
   buildAuthCallbackUrl,
   resolvePostAuthPath,
@@ -45,6 +54,53 @@ export function AuthForm({ mode }: { mode: Mode }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [message, setMessage] = useState("");
+  const [checkingRecovery, setCheckingRecovery] = useState(mode === "reset");
+  const [recoveryMissing, setRecoveryMissing] = useState(false);
+
+  useEffect(() => {
+    if (mode !== "reset") return;
+
+    const client = getSupabaseBrowserClient();
+    if (!client) {
+      setCheckingRecovery(false);
+      return;
+    }
+
+    let active = true;
+    void client.auth
+      .getSession()
+      .then(({ data, error: sessionError }) => {
+        if (!active) return;
+
+        if (sessionError && !isAuthSessionMissingError(sessionError)) {
+          setError(describeAuthError(sessionError));
+          setCheckingRecovery(false);
+          return;
+        }
+
+        if (!data.session?.user) {
+          setRecoveryMissing(true);
+          setError(
+            "This password reset link is invalid or has expired. Request a new reset link.",
+          );
+        }
+        setCheckingRecovery(false);
+      })
+      .catch((err: unknown) => {
+        if (!active) return;
+        setError(
+          describeAuthError(
+            err,
+            "We couldn’t verify your reset link. Check your connection and try again.",
+          ),
+        );
+        setCheckingRecovery(false);
+      });
+
+    return () => {
+      active = false;
+    };
+  }, [mode]);
 
   const nextPath =
     typeof window === "undefined"
@@ -80,7 +136,7 @@ export function AuthForm({ mode }: { mode: Mode }) {
     const client = getSupabaseBrowserClient();
 
     if (!client) {
-      router.replace("/");
+      setError("Sign-in is not available in this environment yet. Please try again later.");
       return;
     }
 
@@ -88,8 +144,11 @@ export function AuthForm({ mode }: { mode: Mode }) {
       const destination = await resolvePostAuthPath(client, userId, { next: nextPath });
       router.replace(destination);
     } catch {
-      // The account exists; failing to read the profile must not trap the user.
-      router.replace(nextPath ?? "/");
+      // The session is valid but the profile could not be read right now.
+      // Onboarding shows a retry state and resolves the destination once the
+      // profile request succeeds; never send an unresolved account home.
+      router.replace("/onboarding");
+      return;
     }
 
     router.refresh();
@@ -116,46 +175,59 @@ export function AuthForm({ mode }: { mode: Mode }) {
       return;
     }
 
+    if (mode === "reset" && recoveryMissing) {
+      return;
+    }
+
     setBusy(true);
     try {
       if (mode === "login") {
-        const { data, error: signInError } = await client.auth.signInWithPassword({
-          email: email.trim(),
+        const outcome = await signInWithEmail(client, {
+          email,
           password,
         });
-        if (signInError) throw signInError;
-        if (data.user) await finishEmailAuth(data.user.id);
+        await finishEmailAuth(outcome.userId);
       } else if (mode === "signup") {
-        const { data, error: signUpError } = await client.auth.signUp({
-          email: email.trim(),
+        const outcome = await signUpWithEmail(client, {
+          email,
           password,
-          options: {
-            data: { full_name: name.trim() },
-            emailRedirectTo: buildAuthCallbackUrl(nextPath),
-          },
+          fullName: name,
+          emailRedirectTo: buildAuthCallbackUrl(nextPath),
         });
-        if (signUpError) throw signUpError;
 
-        if (data.session?.user) {
-          await finishEmailAuth(data.session.user.id);
+        if (outcome.hasSession) {
+          await finishEmailAuth(outcome.userId);
         } else {
           setMessage(
-            "Account created. Check your email and confirm your address before signing in.",
+            "Account created. Check your email and confirm your address. The confirmation link will bring you back to TrueStay to finish setting up your role.",
           );
         }
       } else if (mode === "forgot") {
-        const { error: resetError } = await client.auth.resetPasswordForEmail(email.trim(), {
-          redirectTo: buildAuthCallbackUrl("/reset-password"),
-        });
-        if (resetError) throw resetError;
+        await requestPasswordReset(
+          client,
+          email,
+          buildAuthCallbackUrl("/reset-password"),
+        );
         setMessage(
           "If an account exists for that email, a password reset link has been sent.",
         );
       } else {
-        const { error: updateError } = await client.auth.updateUser({ password });
-        if (updateError) throw updateError;
-        setMessage("Password updated. You can now sign in.");
-        window.setTimeout(() => router.replace("/login"), 900);
+        await updatePassword(client, password);
+        setPassword("");
+        setConfirm("");
+        setMessage("Password updated. You can now sign in with your new password.");
+
+        try {
+          await signOutCurrentUser(client);
+          window.setTimeout(() => router.replace("/login"), 900);
+        } catch (signOutError) {
+          setError(
+            describeAuthError(
+              signOutError,
+              "Your password was updated, but we couldn’t sign you out automatically. You are still signed in; sign out from your account when ready.",
+            ),
+          );
+        }
       }
     } catch (err) {
       setError(describeAuthError(err));
@@ -224,6 +296,31 @@ export function AuthForm({ mode }: { mode: Mode }) {
             </>
           )}
 
+          {mode === "reset" && checkingRecovery && (
+            <p className="auth-description" role="status" aria-live="polite">
+              Checking your reset link…
+            </p>
+          )}
+
+          {mode === "reset" && !checkingRecovery && recoveryMissing && (
+            <>
+              {error && (
+                <p className="auth-alert auth-error" role="alert" aria-live="polite">
+                  {error}
+                </p>
+              )}
+              <div className="onboarding-actions">
+                <Link className="btn btn-primary" href="/forgot-password">
+                  Request a new reset link
+                </Link>
+                <Link className="btn btn-secondary" href="/login">
+                  Back to sign in
+                </Link>
+              </div>
+            </>
+          )}
+
+          {!(mode === "reset" && (checkingRecovery || recoveryMissing)) && (
           <form className="auth-form" onSubmit={submit}>
             {mode === "signup" && (
               <label>
@@ -292,6 +389,7 @@ export function AuthForm({ mode }: { mode: Mode }) {
               {busy ? "Please wait…" : button}
             </button>
           </form>
+          )}
 
           {mode === "login" && (
             <p className="auth-small">
@@ -312,6 +410,12 @@ export function AuthForm({ mode }: { mode: Mode }) {
             )}
             {(mode === "forgot" || mode === "reset") && (
               <>
+                {mode === "reset" && (
+                  <>
+                    Need a new link? <Link href="/forgot-password">Reset password</Link>
+                    <br />
+                  </>
+                )}
                 Back to <Link href="/login">sign in</Link>
               </>
             )}

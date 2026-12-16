@@ -2,9 +2,14 @@
 
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useEffect, useState } from "react";
+import { useEffect, useState, type FormEvent } from "react";
 import {
+  describeAuthError,
   getMyProfile,
+  isAuthSessionMissingError,
+  requestEmailChange,
+  signOutCurrentUser,
+  updatePassword,
 } from "@truestay/data-access";
 import { getSupabaseBrowserClient } from "@/lib/supabase-browser";
 import { SiteFooter } from "@/components/site-footer";
@@ -56,6 +61,17 @@ export function AccountClient() {
   const [loading, setLoading] = useState(true);
   const [message, setMessage] = useState("");
   const [activeSection, setActiveSection] = useState("messages");
+  const [newPassword, setNewPassword] = useState("");
+  const [confirmPassword, setConfirmPassword] = useState("");
+  const [newEmail, setNewEmail] = useState("");
+  const [pendingEmail, setPendingEmail] = useState<string | null>(null);
+  const [securityNotice, setSecurityNotice] = useState<{
+    kind: "error" | "success";
+    text: string;
+  } | null>(null);
+  const [updatingPassword, setUpdatingPassword] = useState(false);
+  const [updatingEmail, setUpdatingEmail] = useState(false);
+  const [signingOut, setSigningOut] = useState(false);
 
   useEffect(() => {
     const supabase = getSupabaseBrowserClient();
@@ -71,10 +87,21 @@ export function AccountClient() {
 
     async function load() {
       try {
-        const { data: userData } = await client.auth.getUser();
+        const userResult = await client.auth.getUser();
         if (!active) return;
 
-        if (!userData.user) {
+        if (userResult.error && !isAuthSessionMissingError(userResult.error)) {
+          // A temporary auth error is not evidence that the session is gone.
+          setMessage(
+            describeAuthError(
+              userResult.error,
+              "We could not load your account right now. Check your connection and try again.",
+            ),
+          );
+          return;
+        }
+
+        if (!userResult.data.user) {
           router.replace("/login?next=/account");
           return;
         }
@@ -83,10 +110,15 @@ export function AccountClient() {
         if (!active) return;
 
         setProfile(row);
-        setEmail(userData.user.email ?? null);
-      } catch {
+        setEmail(userResult.data.user.email ?? null);
+      } catch (error) {
         if (active) {
-          setMessage("We could not load your account right now. Please refresh and try again.");
+          setMessage(
+            describeAuthError(
+              error,
+              "We could not load your account right now. Please refresh and try again.",
+            ),
+          );
         }
       } finally {
         if (active) setLoading(false);
@@ -170,9 +202,99 @@ export function AccountClient() {
 
   async function signOut() {
     const client = getSupabaseBrowserClient();
-    if (client) await client.auth.signOut();
-    router.replace("/");
-    router.refresh();
+    if (!client) {
+      setMessage("We couldn’t sign you out right now. Please try again.");
+      return;
+    }
+
+    setSigningOut(true);
+    setMessage("");
+    try {
+      await signOutCurrentUser(client);
+      router.replace("/");
+      router.refresh();
+    } catch (error) {
+      // Do not clear the rendered account state when sign-out fails.
+      setMessage(
+        describeAuthError(error, "We couldn’t sign you out. Check your connection and try again."),
+      );
+    } finally {
+      setSigningOut(false);
+    }
+  }
+
+  async function changePassword(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    setSecurityNotice(null);
+
+    const client = getSupabaseBrowserClient();
+    if (!client) {
+      setSecurityNotice({ kind: "error", text: "Account updates are not available right now." });
+      return;
+    }
+
+    if (newPassword.length < 8) {
+      setSecurityNotice({ kind: "error", text: "Use a password with at least 8 characters." });
+      return;
+    }
+    if (newPassword !== confirmPassword) {
+      setSecurityNotice({ kind: "error", text: "The new passwords do not match." });
+      return;
+    }
+
+    setUpdatingPassword(true);
+    try {
+      await updatePassword(client, newPassword);
+      setNewPassword("");
+      setConfirmPassword("");
+      setSecurityNotice({
+        kind: "success",
+        text: "Your password was updated. Use the new password the next time you sign in.",
+      });
+    } catch (error) {
+      setSecurityNotice({ kind: "error", text: describeAuthError(error) });
+    } finally {
+      setUpdatingPassword(false);
+    }
+  }
+
+  async function changeEmail(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    setSecurityNotice(null);
+
+    const client = getSupabaseBrowserClient();
+    if (!client) {
+      setSecurityNotice({ kind: "error", text: "Account updates are not available right now." });
+      return;
+    }
+
+    const trimmed = newEmail.trim();
+    if (!trimmed || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(trimmed)) {
+      setSecurityNotice({ kind: "error", text: "Enter a valid email address." });
+      return;
+    }
+
+    setUpdatingEmail(true);
+    try {
+      const result = await requestEmailChange(client, trimmed);
+      setPendingEmail(result.pendingEmail);
+      setNewEmail("");
+
+      // Refresh the displayed auth user after requesting the change.
+      const { data } = await client.auth.getUser();
+      if (data.user) {
+        setEmail(data.user.email ?? null);
+      }
+
+      setSecurityNotice({
+        kind: "success",
+        text: `We sent a confirmation link to ${result.pendingEmail}. Your email address will change after you confirm the new address.`,
+      });
+    } catch (error) {
+      setSecurityNotice({ kind: "error", text: describeAuthError(error) });
+    } finally {
+      setUpdatingEmail(false);
+    }
   }
 
   if (loading) {
@@ -250,11 +372,25 @@ export function AccountClient() {
                 <ReceiptIcon width={18} height={18} />
                 Rent &amp; bill payments
               </Link>
+              <a
+                href="#security"
+                className={activeSection === "security" ? "active" : ""}
+                aria-current={activeSection === "security" ? "true" : undefined}
+                onClick={() => setActiveSection("security")}
+              >
+                <UserIcon width={18} height={18} />
+                Account settings
+              </a>
             </nav>
 
-            <button type="button" className="account-signout" onClick={() => void signOut()}>
+            <button
+              type="button"
+              className="account-signout"
+              onClick={() => void signOut()}
+              disabled={signingOut}
+            >
               <LogOutIcon width={18} height={18} />
-              Sign out
+              {signingOut ? "Signing out…" : "Sign out"}
             </button>
           </aside>
 
@@ -271,6 +407,79 @@ export function AccountClient() {
                 </p>
               </div>
             </div>
+
+            <section className="account-module" id="security">
+              <div className="account-module-head">
+                <span className="account-module-icon" aria-hidden="true">
+                  <CheckShieldIcon width={21} height={21} />
+                </span>
+                <div>
+                  <h2>Account settings</h2>
+                  <p>Update your sign-in email and password securely through Supabase Auth.</p>
+                </div>
+              </div>
+
+              {securityNotice && (
+                <p
+                  className={`auth-alert ${securityNotice.kind === "error" ? "auth-error" : "auth-success"}`}
+                  role={securityNotice.kind === "error" ? "alert" : "status"}
+                  style={{ marginTop: 13 }}
+                >
+                  {securityNotice.text}
+                </p>
+              )}
+
+              <form className="auth-form account-settings-form" onSubmit={changePassword}>
+                <label>
+                  New password
+                  <input
+                    type="password"
+                    autoComplete="new-password"
+                    minLength={8}
+                    value={newPassword}
+                    onChange={(event) => setNewPassword(event.target.value)}
+                    required
+                  />
+                </label>
+                <label>
+                  Confirm new password
+                  <input
+                    type="password"
+                    autoComplete="new-password"
+                    minLength={8}
+                    value={confirmPassword}
+                    onChange={(event) => setConfirmPassword(event.target.value)}
+                    required
+                  />
+                </label>
+                <button className="btn btn-primary btn-sm" disabled={updatingPassword}>
+                  {updatingPassword ? "Updating…" : "Change password"}
+                </button>
+              </form>
+
+              <form className="auth-form account-settings-form" onSubmit={changeEmail}>
+                <label>
+                  New email address
+                  <input
+                    type="email"
+                    autoComplete="email"
+                    value={newEmail}
+                    onChange={(event) => setNewEmail(event.target.value)}
+                    placeholder={email ?? undefined}
+                    required
+                  />
+                </label>
+                {pendingEmail && (
+                  <p className="auth-description" role="status">
+                    Waiting for confirmation of {pendingEmail}. Check that inbox for the confirmation
+                    link.
+                  </p>
+                )}
+                <button className="btn btn-primary btn-sm" disabled={updatingEmail}>
+                  {updatingEmail ? "Sending…" : "Change email"}
+                </button>
+              </form>
+            </section>
 
             {sections.map((section) => {
               const SectionIcon = section.icon;

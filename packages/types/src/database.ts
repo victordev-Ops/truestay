@@ -550,6 +550,7 @@ export type Database = {
       };
     };
     Functions: {
+      ensure_own_profile: { Args: Record<string, never>; Returns: undefined; };
       complete_role_onboarding: { Args: { _role: Database["public"]["Enums"]["app_role"] }; Returns: undefined; };
       request_additional_role: { Args: { _role: Database["public"]["Enums"]["app_role"] }; Returns: undefined; };
       switch_active_role: { Args: { _role: Database["public"]["Enums"]["app_role"] }; Returns: undefined; };

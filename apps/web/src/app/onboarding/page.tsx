@@ -5,19 +5,23 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
 import {
-  completeRoleOnboarding,
+  completeRoleOnboardingVerified,
+  describeAuthError,
   describeOnboardingError,
-  getProfileSummary,
+  getOrRecoverProfileSummary,
+  isAuthSessionMissingError,
+  signOutCurrentUser,
 } from "@truestay/data-access";
 import {
   ONBOARDING_OPTIONS,
   roleDisplayName,
   type OnboardingOption,
+  type UserRole,
 } from "@truestay/types";
 import { destinationForRole } from "@/lib/auth";
 import { getSupabaseBrowserClient } from "@/lib/supabase-browser";
 
-type Status = "checking" | "ready" | "saving";
+type Status = "checking" | "ready" | "saving" | "error";
 
 export default function OnboardingPage() {
   const router = useRouter();
@@ -26,18 +30,25 @@ export default function OnboardingPage() {
   const [selectedId, setSelectedId] = useState<OnboardingOption["id"] | null>(null);
   const [fullName, setFullName] = useState("");
   const [email, setEmail] = useState("");
+  const [userId, setUserId] = useState<string | null>(null);
   const [error, setError] = useState("");
+  const [conflictRole, setConflictRole] = useState<UserRole | null>(null);
+  const [reloadKey, setReloadKey] = useState(0);
+  const [signingOut, setSigningOut] = useState(false);
 
   useEffect(() => {
     let active = true;
 
     async function check() {
+      setStatus("checking");
+      setError("");
+
       const client = getSupabaseBrowserClient();
 
       if (!client) {
         if (active) {
           setError("Account setup is not available in this environment yet.");
-          setStatus("ready");
+          setStatus("error");
         }
         return;
       }
@@ -46,9 +57,14 @@ export default function OnboardingPage() {
 
       if (!active) return;
 
-      if (sessionError) {
-        setError(describeOnboardingError(sessionError));
-        setStatus("ready");
+      if (sessionError && !isAuthSessionMissingError(sessionError)) {
+        setError(
+          describeAuthError(
+            sessionError,
+            "We couldn’t check your session. Check your connection and try again.",
+          ),
+        );
+        setStatus("error");
         return;
       }
 
@@ -57,27 +73,32 @@ export default function OnboardingPage() {
         return;
       }
 
-      setEmail(sessionData.session.user.email ?? "");
+      const user = sessionData.session.user;
+      setUserId(user.id);
+      setEmail(user.email ?? "");
 
       try {
-        const profile = await getProfileSummary(client, sessionData.session.user.id);
+        const profile = await getOrRecoverProfileSummary(client, user.id);
 
         if (!active) return;
 
-        if (profile?.primary_role) {
-          const role = profile.primary_role;
-          router.replace(role === "admin" ? "/account" : destinationForRole(role));
+        if (profile.primary_role) {
+          router.replace(destinationForRole(profile.primary_role));
           router.refresh();
           return;
         }
 
-        setFullName(profile?.full_name ?? "");
-      } catch {
-        if (active) {
-          setError("We couldn’t load your account details. Please refresh and try again.");
-        }
-      } finally {
-        if (active) setStatus("ready");
+        setFullName(profile.full_name ?? "");
+        setStatus("ready");
+      } catch (loadError) {
+        if (!active) return;
+        setError(
+          describeAuthError(
+            loadError,
+            "We couldn’t load your account details. Check your connection and try again.",
+          ),
+        );
+        setStatus("error");
       }
     }
 
@@ -86,7 +107,7 @@ export default function OnboardingPage() {
     return () => {
       active = false;
     };
-  }, [router]);
+  }, [reloadKey, router]);
 
   const selected = ONBOARDING_OPTIONS.find((option) => option.id === selectedId) ?? null;
 
@@ -115,30 +136,52 @@ export default function OnboardingPage() {
       return;
     }
 
+    if (!userId) {
+      setError("Your session has expired. Please sign in again to finish setup.");
+      return;
+    }
+
     setStatus("saving");
     setError("");
+    setConflictRole(null);
+
+    let saved = false;
 
     try {
-      await completeRoleOnboarding(client, selected.role);
-    } catch (err) {
-      const code =
-        err && typeof err === "object" && "code" in err
-          ? String((err as { code?: unknown }).code ?? "")
-          : "";
+      const result = await completeRoleOnboardingVerified(
+        client,
+        userId,
+        selected.role,
+      );
 
-      // A retried request after a lost response is still a success.
-      if (code !== "23505") {
-        setError(describeOnboardingError(err));
+      if (result.status === "conflict") {
+        setConflictRole(result.currentRole);
+        setError(
+          `Your account already has the ${roleDisplayName(result.currentRole)} primary role. Each account has one primary role; request an additional role from your account instead.`,
+        );
         setStatus("ready");
         return;
       }
+
+      saved = true;
+    } catch (err) {
+      setError(describeOnboardingError(err));
+      setStatus("ready");
+      return;
+    }
+
+    if (!saved) {
+      setStatus("ready");
+      return;
     }
 
     if (selected.intent) {
       // Preference only; never used for authorization.
-      await client.auth
-        .updateUser({ data: { housing_intent: selected.intent } })
-        .catch(() => undefined);
+      try {
+        await client.auth.updateUser({ data: { housing_intent: selected.intent } });
+      } catch {
+        // Role onboarding has already succeeded; preference failure is non-blocking.
+      }
     }
 
     router.replace(destinationForRole(selected.role));
@@ -147,18 +190,71 @@ export default function OnboardingPage() {
 
   async function signOut() {
     const client = getSupabaseBrowserClient();
-    if (client) await client.auth.signOut();
-    router.replace("/");
-    router.refresh();
+    if (!client) {
+      setError("We couldn’t sign you out right now. Please try again.");
+      return;
+    }
+
+    setSigningOut(true);
+    try {
+      await signOutCurrentUser(client);
+      router.replace("/");
+      router.refresh();
+    } catch (err) {
+      setError(
+        describeAuthError(
+          err,
+          "We couldn’t sign you out. Check your connection and try again.",
+        ),
+      );
+    } finally {
+      setSigningOut(false);
+    }
   }
 
   if (status === "checking") {
     return (
       <main className="auth-page">
-        <section className="auth-panel auth-standalone">
+        <section className="auth-panel auth-standalone" aria-live="polite">
           <p className="auth-eyebrow">TRUESTAY ONBOARDING</p>
           <h1>Checking your account…</h1>
           <p className="auth-description">This only takes a moment.</p>
+        </section>
+      </main>
+    );
+  }
+
+  if (status === "error") {
+    return (
+      <main className="auth-page">
+        <section className="auth-panel auth-standalone" aria-live="polite">
+          <p className="auth-eyebrow">TRUESTAY ONBOARDING</p>
+          <h1>We couldn’t load your account</h1>
+          <p className="auth-description">
+            Your session is still active. Check your connection and try again.
+          </p>
+          {error && (
+            <p className="auth-alert auth-error" role="alert" aria-live="polite">
+              {error}
+            </p>
+          )}
+          <div className="onboarding-actions">
+            <button
+              type="button"
+              className="btn btn-primary"
+              onClick={() => setReloadKey((value) => value + 1)}
+            >
+              Try again
+            </button>
+            <button
+              type="button"
+              className="btn btn-secondary"
+              onClick={() => void signOut()}
+              disabled={signingOut}
+            >
+              {signingOut ? "Signing out…" : "Sign out"}
+            </button>
+          </div>
         </section>
       </main>
     );
@@ -208,6 +304,7 @@ export default function OnboardingPage() {
                     onClick={() => {
                       setSelectedId(option.id);
                       setError("");
+                      setConflictRole(null);
                     }}
                     aria-pressed={isSelected}
                   >
@@ -239,8 +336,8 @@ export default function OnboardingPage() {
             <p className="auth-eyebrow">CONFIRM YOUR ACCOUNT</p>
             <h1>You’re almost set.</h1>
             <p className="auth-description">
-              TrueStay will save this role to your profile. You can switch roles later from your
-              account.
+              TrueStay will save this role to your profile. You can request additional roles later
+              from your account.
             </p>
 
             <div className="onboarding-summary">
@@ -272,12 +369,30 @@ export default function OnboardingPage() {
               </p>
             )}
 
+            {conflictRole && (
+              <div className="onboarding-actions">
+                <button
+                  type="button"
+                  className="btn btn-primary"
+                  onClick={() => {
+                    const destination = destinationForRole(conflictRole);
+                    setConflictRole(null);
+                    router.replace(destination);
+                    router.refresh();
+                  }}
+                >
+                  Continue as {roleDisplayName(conflictRole)}
+                </button>
+              </div>
+            )}
+
             <div className="onboarding-actions">
               <button
                 type="button"
                 className="btn btn-secondary"
                 onClick={() => {
                   setError("");
+                  setConflictRole(null);
                   setStep(1);
                 }}
                 disabled={status === "saving"}
@@ -296,8 +411,13 @@ export default function OnboardingPage() {
           </>
         )}
 
-        <button type="button" className="auth-text-button" onClick={() => void signOut()}>
-          Sign out
+        <button
+          type="button"
+          className="auth-text-button"
+          onClick={() => void signOut()}
+          disabled={signingOut}
+        >
+          {signingOut ? "Signing out…" : "Sign out"}
         </button>
       </section>
     </main>

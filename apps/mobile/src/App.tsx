@@ -4,14 +4,25 @@ import { App as CapacitorApp } from "@capacitor/app";
 import { Browser } from "@capacitor/browser";
 import { Capacitor } from "@capacitor/core";
 import {
-  completeRoleOnboarding,
+  completeRoleOnboardingVerified,
   createMobileClient,
   describeAuthError,
   describeOnboardingError,
-  getProfileSummary,
+  exchangeAuthCode,
+  getOrRecoverProfileSummary,
+  isAuthSessionMissingError,
   listPublishedProperties,
+  parseAuthCallbackUrl,
+  requestEmailChange,
+  requestPasswordReset,
+  signInWithEmail,
   signInWithGoogle,
+  signOutCurrentUser,
+  signUpWithEmail,
+  updatePassword,
   type AsyncStorageAdapter,
+  type EmailAuthOutcome,
+  type ProfileSummary,
   type PublicProperty,
 } from "@truestay/data-access";
 import {
@@ -20,11 +31,34 @@ import {
   type OnboardingOption,
   type UserRole,
 } from "@truestay/types";
+import {
+  buildMobileAuthRedirect,
+  MOBILE_SIGNUP_CONFIRMATION_MESSAGE,
+} from "./auth-copy";
 
-type View = "home" | "login" | "signup" | "forgot" | "reset" | "onboarding";
+type View = "home" | "login" | "signup" | "forgot" | "reset" | "onboarding" | "account";
 type Feed = "loading" | "ready" | "empty" | "error" | "missing-config";
+type AuthStatus =
+  | "missing-config"
+  | "loading-session"
+  | "unauthenticated"
+  | "loading-profile"
+  | "onboarding-required"
+  | "ready"
+  | "profile-error"
+  | "auth-error";
 type User = { id: string; email?: string };
 type Notice = { kind: "error" | "success"; text: string } | null;
+
+const exchangeCache = new Map<string, Promise<EmailAuthOutcome>>();
+
+function exchangeCodeOnce(client: NonNullable<ReturnType<typeof createMobileClient>>, code: string) {
+  const cached = exchangeCache.get(code);
+  if (cached) return cached;
+  const promise = exchangeAuthCode(client, code);
+  exchangeCache.set(code, promise);
+  return promise;
+}
 
 const DRAFT_KEY = "truestay.mobile.onboarding-option";
 
@@ -86,6 +120,9 @@ export default function App() {
   // Guests always land on the browsable home screen. Authentication is only
   // required when an action needs an account.
   const [view, setView] = useState<View>("home");
+  const [authStatus, setAuthStatus] = useState<AuthStatus>(
+    url && key ? "loading-session" : "missing-config",
+  );
   const [user, setUser] = useState<User | null>(null);
   const [accountRole, setAccountRole] = useState<UserRole | null>(null);
   const [name, setName] = useState("");
@@ -94,11 +131,21 @@ export default function App() {
   const [confirm, setConfirm] = useState("");
   const [selectedId, setSelectedId] = useState<OnboardingOption["id"] | null>(readDraft);
   const [confirming, setConfirming] = useState(false);
+  const [conflictRole, setConflictRole] = useState<UserRole | null>(null);
   const [busy, setBusy] = useState(false);
+  const [signingOut, setSigningOut] = useState(false);
   const [notice, setNotice] = useState<Notice>(null);
   const [properties, setProperties] = useState<PublicProperty[]>([]);
   const [feed, setFeed] = useState<Feed>("loading");
   const [search, setSearch] = useState("");
+  const [newPassword, setNewPassword] = useState("");
+  const [confirmNewPassword, setConfirmNewPassword] = useState("");
+  const [newEmail, setNewEmail] = useState("");
+  const [pendingEmail, setPendingEmail] = useState<string | null>(null);
+  const [accountNotice, setAccountNotice] = useState<Notice>(null);
+  const [updatingPassword, setUpdatingPassword] = useState(false);
+  const [updatingEmail, setUpdatingEmail] = useState(false);
+  const [retryKey, setRetryKey] = useState(0);
 
   const selected = ONBOARDING_OPTIONS.find((option) => option.id === selectedId) ?? null;
 
@@ -116,62 +163,86 @@ export default function App() {
     }
   }
 
-  async function loadProfile(userId: string) {
-    if (!client) return null;
-
-    try {
-      const profile = await getProfileSummary(client, userId);
-      setAccountRole(profile?.primary_role ?? null);
-      if (profile?.full_name) setName(profile.full_name);
-      return profile;
-    } catch {
-      setNotice({
-        kind: "error",
-        text: "We couldn’t load your account details. Check your connection and try again.",
-      });
-      return null;
+  async function loadProfile(userId: string): Promise<ProfileSummary> {
+    if (!client) {
+      throw new Error("Account services are not configured.");
     }
+
+    setAuthStatus("loading-profile");
+    const profile = await getOrRecoverProfileSummary(client, userId);
+    setAccountRole(profile.primary_role ?? null);
+    if (profile.full_name) setName(profile.full_name);
+    return profile;
   }
 
   async function afterAuthenticated(userId: string, userEmail?: string | null) {
     setEmail(userEmail ?? "");
-    const profile = await loadProfile(userId);
-
     if (!client) return;
 
-    if (profile?.primary_role) {
-      setView("home");
-      return;
-    }
+    try {
+      const profile = await loadProfile(userId);
 
-    // New or unfinished accounts continue to role selection.
-    setEmail(userEmail ?? "");
-    setView("onboarding");
-    setConfirming(false);
+      if (profile.primary_role) {
+        setAuthStatus("ready");
+        setView("home");
+        return;
+      }
+
+      // New or unfinished accounts continue to role selection.
+      setAuthStatus("onboarding-required");
+      setView("onboarding");
+      setConfirming(false);
+    } catch (error) {
+      // A temporary profile failure must not be treated as signed out.
+      setAuthStatus("profile-error");
+      setView("home");
+      setNotice({
+        kind: "error",
+        text: describeAuthError(
+          error,
+          "We couldn’t load your account details. Check your connection and try again.",
+        ),
+      });
+    }
+  }
+
+  async function retryProfile() {
+    if (!client || !user) return;
+    clearNotice();
+    await afterAuthenticated(user.id, user.email ?? null);
   }
 
   useEffect(() => {
     if (!client) {
       setFeed("missing-config");
+      setAuthStatus("missing-config");
       return;
     }
 
     const supabase = client;
     let active = true;
 
+    setAuthStatus("loading-session");
+
     const { data: subscription } = supabase.auth.onAuthStateChange((event, session) => {
       if (!active) return;
 
       setUser(
-        session?.user ? { id: session.user.id, email: session.user.email } : null,
+        session?.user
+          ? { id: session.user.id, email: session.user.email ?? undefined }
+          : null,
       );
 
       if (event === "PASSWORD_RECOVERY") {
+        setEmail(session?.user.email ?? "");
+        setAuthStatus("ready");
         setView("reset");
       }
 
       if (event === "SIGNED_OUT") {
         setAccountRole(null);
+        setPendingEmail(null);
+        setAuthStatus("unauthenticated");
         setView("home");
       }
     });
@@ -181,56 +252,61 @@ export default function App() {
         await Browser.close().catch(() => undefined);
       }
 
-      let parsed: URL;
-      try {
-        parsed = new URL(incoming);
-      } catch {
-        return;
-      }
+      const parsed = parseAuthCallbackUrl(incoming);
 
-      const issue =
-        parsed.searchParams.get("error_description") ?? parsed.searchParams.get("error");
-
-      if (issue) {
+      if (parsed.error) {
         setNotice({
           kind: "error",
-          text: describeAuthError(issue, "Sign-in was cancelled. You can try again whenever you are ready."),
+          text: describeAuthError(parsed.error, "Sign-in was cancelled. You can try again whenever you are ready."),
         });
+        setAuthStatus("unauthenticated");
         setView("login");
         return;
       }
 
-      const code = parsed.searchParams.get("code");
+      if (!parsed.code) return;
 
-      if (!code) return;
+      let outcome: EmailAuthOutcome;
+      try {
+        outcome = await exchangeCodeOnce(supabase, parsed.code);
+      } catch (exchangeError) {
+        const { data: existing } = await supabase.auth.getSession();
+        if (!active) return;
 
-      const { data, error } = await supabase.auth.exchangeCodeForSession(code);
+        if (existing.session?.user) {
+          outcome = {
+            userId: existing.session.user.id,
+            email: existing.session.user.email ?? null,
+            hasSession: true,
+          };
+        } else {
+          setNotice({
+            kind: "error",
+            text: describeAuthError(
+              exchangeError,
+              parsed.next === "/reset-password"
+                ? "This password reset link is invalid or has expired. Request a new reset link."
+                : "This sign-in link is invalid or has expired. Please try again.",
+            ),
+          });
+          setAuthStatus("unauthenticated");
+          setView(parsed.next === "/reset-password" ? "forgot" : "login");
+          return;
+        }
+      }
 
       if (!active) return;
 
-      if (error || !data.session?.user) {
-        setNotice({
-          kind: "error",
-          text: describeAuthError(
-            error,
-            "This sign-in link is invalid or has expired. Please try again.",
-          ),
-        });
-        setView("login");
-        return;
-      }
+      setUser({ id: outcome.userId, email: outcome.email ?? undefined });
+      setEmail(outcome.email ?? "");
 
-      setUser({ id: data.session.user.id, email: data.session.user.email });
-
-      if (parsed.searchParams.get("next") === "/reset-password") {
+      if (parsed.next === "/reset-password") {
+        setAuthStatus("ready");
         setView("reset");
         return;
       }
 
-      setBusy(true);
-      await afterAuthenticated(data.session.user.id, data.session.user.email);
-      // Profile read happens after loading so the home screen stays responsive.
-      setBusy(false);
+      await afterAuthenticated(outcome.userId, outcome.email);
     }
 
     const appUrlListener = CapacitorApp.addListener("appUrlOpen", ({ url }) => {
@@ -238,22 +314,20 @@ export default function App() {
     });
 
     (async () => {
-      const params = new URLSearchParams(location.search);
+      const parsed = parseAuthCallbackUrl(location.href);
 
-      const callbackError =
-        params.get("error_description") ?? params.get("error");
-
-      if (callbackError) {
+      if (parsed.error) {
         setNotice({
           kind: "error",
-          text: describeAuthError(callbackError, "Sign-in was cancelled. You can try again."),
+          text: describeAuthError(parsed.error, "Sign-in was cancelled. You can try again."),
         });
+        setAuthStatus("unauthenticated");
         setView("login");
         history.replaceState({}, document.title, location.pathname);
         return;
       }
 
-      if (params.get("code")) {
+      if (parsed.code) {
         await handleAuthUrl(location.href);
         history.replaceState({}, document.title, location.pathname);
         return;
@@ -263,16 +337,21 @@ export default function App() {
 
       if (!active) return;
 
-      if (error) {
+      if (error && !isAuthSessionMissingError(error)) {
+        // A session restoration failure is an auth error, not signed-out state.
+        setAuthStatus("auth-error");
         setNotice({ kind: "error", text: describeAuthError(error) });
         return;
       }
 
       if (data.session?.user) {
-        setUser({ id: data.session.user.id, email: data.session.user.email });
-        // Restoring a session never forces navigation away from browsing.
-        await loadProfile(data.session.user.id);
+        setUser({ id: data.session.user.id, email: data.session.user.email ?? undefined });
+        setEmail(data.session.user.email ?? "");
+        await afterAuthenticated(data.session.user.id, data.session.user.email);
+        return;
       }
+
+      setAuthStatus("unauthenticated");
     })();
 
     return () => {
@@ -282,7 +361,7 @@ export default function App() {
     };
     // The mobile client is stable for the life of the app.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [client]);
+  }, [client, retryKey]);
 
   useEffect(() => {
     if (!client || view !== "home") return;
@@ -331,7 +410,7 @@ export default function App() {
     try {
       const native = Capacitor.isNativePlatform();
       const oauthUrl = await signInWithGoogle(client, {
-        redirectTo: native ? "truestay://auth/callback" : `${location.origin}/auth/callback`,
+        redirectTo: buildMobileAuthRedirect(native, location.origin),
         skipBrowserRedirect: native,
       });
 
@@ -374,56 +453,68 @@ export default function App() {
 
     try {
       if (view === "login") {
-        const { data, error } = await client.auth.signInWithPassword({
-          email: email.trim(),
+        const outcome = await signInWithEmail(client, {
+          email,
           password,
         });
-        if (error) throw error;
-        if (data.user) {
-          setUser({ id: data.user.id, email: data.user.email });
-          await afterAuthenticated(data.user.id, data.user.email);
-        }
+        setUser({ id: outcome.userId, email: outcome.email ?? undefined });
+        await afterAuthenticated(outcome.userId, outcome.email);
       } else if (view === "signup") {
-        const { data, error } = await client.auth.signUp({
-          email: email.trim(),
+        const native = Capacitor.isNativePlatform();
+        const outcome = await signUpWithEmail(client, {
+          email,
           password,
-          options: {
-            data: { full_name: name.trim() },
-            emailRedirectTo: Capacitor.isNativePlatform()
-              ? "truestay://auth/callback"
-              : `${location.origin}/auth/callback`,
-          },
+          fullName: name,
+          emailRedirectTo: buildMobileAuthRedirect(native, location.origin),
         });
-        if (error) throw error;
 
-        if (data.session?.user) {
-          setUser({ id: data.session.user.id, email: data.session.user.email });
-          await afterAuthenticated(data.session.user.id, data.session.user.email);
+        if (outcome.hasSession) {
+          setUser({ id: outcome.userId, email: outcome.email ?? undefined });
+          await afterAuthenticated(outcome.userId, outcome.email);
         } else {
           setNotice({
             kind: "success",
-            text: "Account created. Check your email and confirm your address, then return to sign in.",
+            text: MOBILE_SIGNUP_CONFIRMATION_MESSAGE,
           });
           setView("login");
         }
       } else if (view === "forgot") {
-        const { error } = await client.auth.resetPasswordForEmail(email.trim(), {
-          redirectTo: Capacitor.isNativePlatform()
-            ? "truestay://auth/callback?next=/reset-password"
-            : `${location.origin}/auth/callback?next=/reset-password`,
-        });
-        if (error) throw error;
+        await requestPasswordReset(
+          client,
+          email,
+          buildMobileAuthRedirect(
+            Capacitor.isNativePlatform(),
+            location.origin,
+            "/reset-password",
+          ),
+        );
         setNotice({
           kind: "success",
           text: "If an account exists for that email, a password reset link has been sent.",
         });
       } else {
-        const { error } = await client.auth.updateUser({ password });
-        if (error) throw error;
+        await updatePassword(client, password);
         setPassword("");
         setConfirm("");
-        setNotice({ kind: "success", text: "Password updated. Sign in with your new password." });
-        setView("login");
+        try {
+          await signOutCurrentUser(client);
+          setUser(null);
+          setAccountRole(null);
+          setAuthStatus("unauthenticated");
+          setNotice({ kind: "success", text: "Password updated. Sign in with your new password." });
+          setView("login");
+        } catch (signOutError) {
+          const errorNotice: Notice = {
+            kind: "error",
+            text: describeAuthError(
+              signOutError,
+              "Your password was updated, but we couldn’t sign you out automatically. Sign out from your account when ready.",
+            ),
+          };
+          setNotice(errorNotice);
+          setAccountNotice(errorNotice);
+          setView("account");
+        }
       }
     } catch (error) {
       setNotice({ kind: "error", text: describeAuthError(error) });
@@ -438,66 +529,170 @@ export default function App() {
       return;
     }
 
+    if (!user) {
+      setNotice({ kind: "error", text: "Your session has expired. Please sign in again to finish setup." });
+      setView("login");
+      return;
+    }
+
     setBusy(true);
     clearNotice();
-
-    let alreadySelected = false;
+    setConflictRole(null);
 
     try {
-      await completeRoleOnboarding(client, selected.role);
-    } catch (error) {
-      const code =
-        error && typeof error === "object" && "code" in error
-          ? String((error as { code?: unknown }).code ?? "")
-          : "";
+      const result = await completeRoleOnboardingVerified(
+        client,
+        user.id,
+        selected.role,
+      );
 
-      if (code === "23505") {
-        alreadySelected = true;
-      } else {
-        setNotice({ kind: "error", text: describeOnboardingError(error) });
-        setBusy(false);
+      if (result.status === "conflict") {
+        setConflictRole(result.currentRole);
+        setAccountRole(result.currentRole);
+        setAuthStatus("ready");
+        setNotice({
+          kind: "error",
+          text: `Your account already has the ${roleDisplayName(result.currentRole)} primary role. Each account has one primary role; request an additional role from your account instead.`,
+        });
+        setConfirming(false);
         return;
       }
-    }
 
-    if (selected.intent) {
-      await client.auth
-        .updateUser({ data: { housing_intent: selected.intent } })
-        .catch(() => undefined);
-    }
+      if (selected.intent) {
+        await client.auth
+          .updateUser({ data: { housing_intent: selected.intent } })
+          .catch(() => undefined);
+      }
 
-    try {
-      window.localStorage.removeItem(DRAFT_KEY);
-    } catch {
-      // Draft persistence is a convenience only.
-    }
+      try {
+        window.localStorage.removeItem(DRAFT_KEY);
+      } catch {
+        // Draft persistence is a convenience only.
+      }
 
-    setAccountRole(selected.role);
-    setConfirming(false);
-    setView("home");
-    setNotice({
-      kind: "success",
-      text: alreadySelected
-        ? "Your role is already saved. Welcome back."
-        : "Your role is saved. Welcome to TrueStay.",
-    });
-    setBusy(false);
+      setAccountRole(result.role);
+      setAuthStatus("ready");
+      setConfirming(false);
+      setView("home");
+      setNotice({
+        kind: "success",
+        text: "Your role is saved. Welcome to TrueStay.",
+      });
+    } catch (error) {
+      setNotice({ kind: "error", text: describeOnboardingError(error) });
+    } finally {
+      setBusy(false);
+    }
   }
 
   async function logout() {
-    if (client) {
-      await client.auth.signOut().catch(() => undefined);
+    if (!client) {
+      setNotice({
+        kind: "error",
+        text: "We couldn’t sign you out right now. Check your connection and try again.",
+      });
+      return;
     }
 
-    setUser(null);
-    setAccountRole(null);
-    setView("home");
-    setProperties([]);
-    setFeed(client ? "loading" : "missing-config");
+    setSigningOut(true);
     clearNotice();
+    try {
+      await signOutCurrentUser(client);
+      // Local state is cleared only after Supabase confirms sign-out.
+      setUser(null);
+      setAccountRole(null);
+      setPendingEmail(null);
+      setAuthStatus("unauthenticated");
+      setView("home");
+      setFeed("loading");
+      setProperties([]);
+    } catch (error) {
+      const errorNotice: Notice = {
+        kind: "error",
+        text: describeAuthError(
+          error,
+          "We couldn’t sign you out. Check your connection and try again.",
+        ),
+      };
+      setNotice(errorNotice);
+      if (view === "account") setAccountNotice(errorNotice);
+    } finally {
+      setSigningOut(false);
+    }
   }
 
-  function openAuth(next: "login" | "signup") {
+  async function changePassword(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    setAccountNotice(null);
+
+    if (!client) {
+      setAccountNotice({ kind: "error", text: "Account updates are not available right now." });
+      return;
+    }
+    if (newPassword.length < 8) {
+      setAccountNotice({ kind: "error", text: "Use a password with at least 8 characters." });
+      return;
+    }
+    if (newPassword !== confirmNewPassword) {
+      setAccountNotice({ kind: "error", text: "The new passwords do not match." });
+      return;
+    }
+
+    setUpdatingPassword(true);
+    try {
+      await updatePassword(client, newPassword);
+      setNewPassword("");
+      setConfirmNewPassword("");
+      setAccountNotice({
+        kind: "success",
+        text: "Your password was updated. Use the new password the next time you sign in.",
+      });
+    } catch (error) {
+      setAccountNotice({ kind: "error", text: describeAuthError(error) });
+    } finally {
+      setUpdatingPassword(false);
+    }
+  }
+
+  async function changeEmail(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    setAccountNotice(null);
+
+    if (!client) {
+      setAccountNotice({ kind: "error", text: "Account updates are not available right now." });
+      return;
+    }
+
+    const trimmed = newEmail.trim();
+    if (!trimmed || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(trimmed)) {
+      setAccountNotice({ kind: "error", text: "Enter a valid email address." });
+      return;
+    }
+
+    setUpdatingEmail(true);
+    try {
+      const result = await requestEmailChange(client, trimmed);
+      setPendingEmail(result.pendingEmail);
+      setNewEmail("");
+      const { data } = await client.auth.getUser();
+      if (data.user) {
+        setEmail(data.user.email ?? "");
+        setUser((current) =>
+          current ? { ...current, email: data.user.email ?? current.email } : current,
+        );
+      }
+      setAccountNotice({
+        kind: "success",
+        text: `We sent a confirmation link to ${result.pendingEmail}. Your email address will change after you confirm the new address.`,
+      });
+    } catch (error) {
+      setAccountNotice({ kind: "error", text: describeAuthError(error) });
+    } finally {
+      setUpdatingEmail(false);
+    }
+  }
+
+  function openAuth(next: "login" | "signup" | "forgot") {
     clearNotice();
     setPassword("");
     setConfirm("");
@@ -509,6 +704,14 @@ export default function App() {
 
     if (!user) {
       setView("signup");
+      return;
+    }
+
+    if (authStatus === "profile-error") {
+      setNotice({
+        kind: "error",
+        text: "We couldn’t load your account details yet. Retry loading your account before continuing.",
+      });
       return;
     }
 
@@ -646,8 +849,27 @@ export default function App() {
             </>
           )}
 
-          <button type="button" className="mobile-auth-secondary" onClick={() => void logout()}>
-            Sign out
+          {conflictRole && (
+            <button
+              type="button"
+              className="mobile-auth-submit"
+              onClick={() => {
+                setConflictRole(null);
+                setConfirming(false);
+                setView("home");
+              }}
+            >
+              Continue as {roleDisplayName(conflictRole)}
+            </button>
+          )}
+
+          <button
+            type="button"
+            className="mobile-auth-secondary"
+            onClick={() => void logout()}
+            disabled={signingOut}
+          >
+            {signingOut ? "Signing out…" : "Sign out"}
           </button>
           <button type="button" className="mobile-auth-back" onClick={() => setView("home")}>
             ← Continue browsing as guest
@@ -810,6 +1032,114 @@ export default function App() {
     );
   }
 
+  if (view === "account") {
+    return (
+      <main className="mobile-auth">
+        <section className="mobile-auth-card mobile-account-card">
+          <button type="button" className="mobile-brand-button" onClick={() => setView("home")}>
+            TrueStay
+          </button>
+          <p className="mobile-auth-eyebrow">YOUR ACCOUNT</p>
+          <h1>Account settings</h1>
+          <p className="mobile-auth-description">
+            Manage your sign-in email and password. Your primary role is{" "}
+            {roleDisplayName(accountRole)}.
+          </p>
+
+          <div className="mobile-onboarding-summary">
+            <span>Email address</span>
+            <strong>{email || user?.email || "Not available"}</strong>
+            {name && (
+              <>
+                <span>Name</span>
+                <strong>{name}</strong>
+              </>
+            )}
+            {pendingEmail && (
+              <>
+                <span>Pending email confirmation</span>
+                <strong>{pendingEmail}</strong>
+              </>
+            )}
+          </div>
+
+          {accountNotice && (
+            <p
+              className={`mobile-auth-alert mobile-auth-${accountNotice.kind === "error" ? "error" : "success"}`}
+              role={accountNotice.kind === "error" ? "alert" : "status"}
+            >
+              {accountNotice.text}
+            </p>
+          )}
+
+          {pendingEmail && (
+            <p className="mobile-auth-description">
+              Check {pendingEmail} for the confirmation link. Your email address changes after the
+              link is confirmed.
+            </p>
+          )}
+
+          <form className="mobile-auth-form" onSubmit={changePassword}>
+            <label>
+              New password
+              <input
+                type="password"
+                autoComplete="new-password"
+                minLength={8}
+                value={newPassword}
+                onChange={(event) => setNewPassword(event.target.value)}
+                required
+              />
+            </label>
+            <label>
+              Confirm new password
+              <input
+                type="password"
+                autoComplete="new-password"
+                minLength={8}
+                value={confirmNewPassword}
+                onChange={(event) => setConfirmNewPassword(event.target.value)}
+                required
+              />
+            </label>
+            <button className="mobile-auth-submit" disabled={updatingPassword}>
+              {updatingPassword ? "Updating…" : "Change password"}
+            </button>
+          </form>
+
+          <form className="mobile-auth-form" onSubmit={changeEmail}>
+            <label>
+              New email address
+              <input
+                type="email"
+                autoComplete="email"
+                value={newEmail}
+                onChange={(event) => setNewEmail(event.target.value)}
+                placeholder={email || user?.email || undefined}
+                required
+              />
+            </label>
+            <button className="mobile-auth-submit" disabled={updatingEmail}>
+              {updatingEmail ? "Sending…" : "Change email"}
+            </button>
+          </form>
+
+          <button
+            type="button"
+            className="mobile-auth-secondary"
+            onClick={() => void logout()}
+            disabled={signingOut}
+          >
+            {signingOut ? "Signing out…" : "Sign out"}
+          </button>
+          <button type="button" className="mobile-auth-back" onClick={() => setView("home")}>
+            ← Back to TrueStay
+          </button>
+        </section>
+      </main>
+    );
+  }
+
   return (
     <main className="mobile-home">
       <header className="mobile-topbar">
@@ -828,18 +1158,59 @@ export default function App() {
           />
         </button>
 
-        {user ? (
+        {authStatus === "loading-session" || authStatus === "loading-profile" ? (
           <div className="mobile-header-actions">
-            <span className="mobile-status" title={user.email ?? undefined}>
-              {roleDisplayName(accountRole)}
-            </span>
-            {!accountRole && (
+            <span className="mobile-status" role="status">Loading account…</span>
+          </div>
+        ) : authStatus === "profile-error" || authStatus === "auth-error" ? (
+          <div className="mobile-header-actions">
+            <span className="mobile-status">Account unavailable</span>
+            <button
+              type="button"
+              className="mobile-header-cta"
+              onClick={() => {
+                if (user) void retryProfile();
+                else setRetryKey((value) => value + 1);
+              }}
+            >
+              Retry
+            </button>
+            {user && (
+              <button
+                type="button"
+                className="mobile-header-text"
+                onClick={() => void logout()}
+                disabled={signingOut}
+              >
+                {signingOut ? "Signing out…" : "Sign out"}
+              </button>
+            )}
+          </div>
+        ) : user ? (
+          <div className="mobile-header-actions">
+            <button
+              type="button"
+              className="mobile-status"
+              title={user.email ?? undefined}
+              onClick={() => {
+                setAccountNotice(null);
+                setView("account");
+              }}
+            >
+              {accountRole ? roleDisplayName(accountRole) : "Finish setup"}
+            </button>
+            {authStatus === "onboarding-required" || !accountRole ? (
               <button type="button" className="mobile-header-cta" onClick={() => setView("onboarding")}>
                 Finish setup
               </button>
-            )}
-            <button type="button" className="mobile-header-text" onClick={() => void logout()}>
-              Sign out
+            ) : null}
+            <button
+              type="button"
+              className="mobile-header-text"
+              onClick={() => void logout()}
+              disabled={signingOut}
+            >
+              {signingOut ? "Signing out…" : "Sign out"}
             </button>
           </div>
         ) : (
