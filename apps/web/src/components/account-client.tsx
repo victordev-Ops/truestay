@@ -44,6 +44,7 @@ type AccountSection = {
   emptyTitle: string;
   emptyCopy: string;
   icon: typeof ChatIcon;
+  badge?: string;
   action?: { label: string; href: string };
 };
 
@@ -182,11 +183,12 @@ export function AccountClient() {
       id: "properties",
       title: "My properties",
       description: "Listings you create or manage on TrueStay.",
-      emptyTitle: "No listings yet",
+      emptyTitle: "No live listings yet",
       emptyCopy:
-        "Listing management will appear here once listing creation is enabled. Agents can submit listings even when a landlord has no TrueStay account.",
+        "Open your listing dashboard to preview active, draft and inactive listings, track leads, messages and visits, and start a new property post. Agents can submit listings even when a landlord has no TrueStay account.",
       icon: BuildingIcon,
-      action: { label: "Post your property", href: "/signup" },
+      badge: "Preview",
+      action: { label: "Open listing dashboard", href: "/dashboard" },
     });
   }
 
@@ -493,7 +495,7 @@ export function AccountClient() {
                       <h2>{section.title}</h2>
                       <p>{section.description}</p>
                     </div>
-                    <span className="module-status">Not live yet</span>
+                    <span className="module-status">{section.badge ?? "Not live yet"}</span>
                   </div>
 
                   <div className="account-empty">

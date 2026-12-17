@@ -4,7 +4,7 @@ import { useEffect, useRef } from "react";
 
 type IntroVideoProps = {
   src: string;
-  poster: string;
+  poster?: string;
   className?: string;
   /** Decorative media is hidden from assistive technology by default. */
   ariaHidden?: boolean;

@@ -11,6 +11,7 @@ import {
   BellIcon,
   BuildingIcon,
   CalendarIcon,
+  ChartIcon,
   ChatIcon,
   ChevronRightIcon,
   CloseIcon,
@@ -284,6 +285,7 @@ export function SiteHeader() {
           icon: <StarIcon />,
         },
         { id: "post", label: "Post Your Property", href: "/list-property", icon: <PlusIcon /> },
+        { id: "dashboard", label: "Listing Dashboard", href: "/dashboard", icon: <ChartIcon /> },
       ],
     },
     {
@@ -355,6 +357,8 @@ export function SiteHeader() {
     }
   } else if (pathname.startsWith("/signup")) {
     activeId = "signup";
+  } else if (pathname.startsWith("/dashboard")) {
+    activeId = "dashboard";
   } else if (pathname.startsWith("/list-property")) {
     activeId = "post";
   } else if (pathname.startsWith("/login")) {
@@ -474,7 +478,7 @@ export function SiteHeader() {
                 </Link>
                 <Link
                   className="header-cta header-post-cta header-desktop-only"
-                  href={canManageProperties ? "/account#properties" : "/signup"}
+                  href={canManageProperties ? "/list-property" : "/signup"}
                 >
                   <PlusIcon width={15} height={15} />
                   <span>Post property</span>
