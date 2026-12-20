@@ -1,5 +1,6 @@
 "use client";
 
+import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
 import {
@@ -12,6 +13,7 @@ import {
 import {
   SELF_SERVICE_ROLES,
   roleDisplayName,
+  roleWorkspaceInfo,
   selfServiceRoleInfo,
   type SelfServiceRole,
   type UserRole,
@@ -109,7 +111,7 @@ export function AccountRoles() {
 
   async function chooseRole(role: SelfServiceRole) {
     setNotice(null);
-    if (!client) {
+    if (!client || !user) {
       setNotice({
         kind: "error",
         text: "Role switching is not available right now.",
@@ -117,10 +119,22 @@ export function AccountRoles() {
       return;
     }
 
+    const isGranted = grantedRoles.includes(role);
     setBusyRole(role);
     try {
-      await activateSelfServiceRole(client, role);
+      await activateSelfServiceRole(client, role, { isGranted });
       await refreshProfile();
+      const [roles, verificationRecords] = await Promise.all([
+        listGrantedRoles(client, user.id),
+        listOwnRoleVerifications(client, user.id),
+      ]);
+      setGrantedRoles(roles);
+      setVerifications(verificationRecords);
+      setNotice({
+        kind: "success",
+        text: `You are now using TrueStay as ${roleDisplayName(role)}.`,
+      });
+      setBusyRole(null);
       router.replace(destinationForRole(role));
       router.refresh();
     } catch (error) {
@@ -178,6 +192,7 @@ export function AccountRoles() {
         <div className="acct-card acct-role-list">
           {SELF_SERVICE_ROLES.map((role) => {
             const info = selfServiceRoleInfo(role);
+            const workspace = roleWorkspaceInfo(role);
             const isCurrent = activeRole === role;
             const isGranted = grantedRoles.includes(role);
             const isBusy = busyRole !== null;
@@ -196,6 +211,9 @@ export function AccountRoles() {
                     {isCurrent && (
                       <span className="acct-badge">Current</span>
                     )}
+                    {!isCurrent && isGranted && (
+                      <span className="acct-badge acct-badge-muted">Added</span>
+                    )}
                   </div>
                   <p>{info.description}</p>
                   <span className="acct-role-meta">
@@ -203,7 +221,14 @@ export function AccountRoles() {
                     {verificationLabel(role, verifications, isGranted)}
                   </span>
                 </div>
-                {!isCurrent && (
+                {isCurrent ? (
+                  <Link
+                    href={destinationForRole(role)}
+                    className="acct-btn acct-btn-primary acct-btn-sm"
+                  >
+                    Open {workspace.role === "tenant" ? "Home" : "Hub"}
+                  </Link>
+                ) : (
                   <button
                     type="button"
                     className="acct-btn acct-btn-secondary acct-btn-sm"

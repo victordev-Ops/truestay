@@ -629,3 +629,47 @@ a { color: inherit; }
   .ms-role-item { flex-wrap: wrap; }
   .ms-role-item .ms-btn { width: 100%; }
 }
+
+/* Role-aware mobile workspace summary */
+.mobile-workspace-banner {
+  margin: 14px 16px 0;
+  padding: 14px;
+  border: 1px solid #e5e7eb;
+  border-radius: 14px;
+  background: #ffffff;
+  display: grid;
+  gap: 8px;
+}
+.mobile-workspace-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 10px;
+}
+.mobile-workspace-head h2 {
+  margin: 2px 0 0;
+  font-size: 16px;
+}
+.mobile-workspace-caps {
+  list-style: none;
+  margin: 4px 0 0;
+  padding: 0;
+  display: grid;
+  gap: 6px;
+}
+.mobile-workspace-caps li {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding-top: 6px;
+  border-top: 1px solid #f1f5f9;
+  font-size: 12.5px;
+}
+.mobile-workspace-caps span {
+  font-size: 10px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: #475569;
+}

@@ -7,6 +7,7 @@ import {
   describeAccountDeletionError,
   describeRoleManagementError,
   describeUsernameError,
+  listManagedPropertiesForUser,
   requestAccountDeletion,
   resolveAccountDeletionMethod,
   TrueStayAccountDeletionError,
@@ -15,8 +16,12 @@ import {
   type TrueStaySupabaseClient,
 } from "../src/client.ts";
 import {
-  SELF_SERVICE_ROLE_INFO,
+  canPerformRoleAction,
+  getRoleCapabilities,
+  roleCanManageProperties,
   roleDisplayName,
+  roleWorkspaceInfo,
+  SELF_SERVICE_ROLE_INFO,
   validateUsername,
 } from "@truestay/types";
 
@@ -317,4 +322,128 @@ test("resolveAccountDeletionMethod requires password only for password identitie
     "recent_login",
   );
   assert.equal(resolveAccountDeletionMethod(null), "recent_login");
+});
+
+test("activateSelfServiceRole skips failing switch when caller knows role is not granted", async () => {
+  const calls: string[] = [];
+  const client = {
+    async rpc(name: string, args: unknown) {
+      calls.push(`${name}:${(args as { _role: string })._role}`);
+      return { data: null, error: null };
+    },
+  } as unknown as TrueStaySupabaseClient;
+
+  assert.deepEqual(
+    await activateSelfServiceRole(client, "agent", { isGranted: false }),
+    { role: "agent" },
+  );
+  assert.deepEqual(calls, [
+    "request_additional_role:agent",
+    "switch_active_role:agent",
+  ]);
+});
+
+test("shared role capabilities switch cleanly between tenant, agent, landlord and artisan", () => {
+  assert.equal(roleCanManageProperties("tenant"), false);
+  assert.equal(roleCanManageProperties("artisan"), false);
+  assert.equal(roleCanManageProperties("agent"), true);
+  assert.equal(roleCanManageProperties("landlord"), true);
+  assert.equal(roleCanManageProperties("admin"), true);
+
+  assert.equal(canPerformRoleAction("agent", "create_listing"), true);
+  assert.equal(canPerformRoleAction("agent", "manage_inspection_requests"), true);
+  assert.equal(canPerformRoleAction("landlord", "manage_owned_properties"), true);
+  assert.equal(canPerformRoleAction("landlord", "manage_tenants_and_leases"), true);
+  assert.equal(canPerformRoleAction("tenant", "create_listing"), false);
+  assert.equal(canPerformRoleAction("tenant", "discover_properties"), true);
+  assert.equal(canPerformRoleAction("artisan", "manage_artisan_services"), true);
+
+  assert.equal(roleWorkspaceInfo("agent").eyebrow, "AGENT WORKSPACE");
+  assert.equal(roleWorkspaceInfo("landlord").eyebrow, "LANDLORD WORKSPACE");
+  assert.ok(getRoleCapabilities("agent").some((c) => c.status === "planned" && c.id === "manage_inspection_requests"));
+  assert.ok(getRoleCapabilities("landlord").some((c) => c.status === "planned" && c.id === "manage_rent_and_payments"));
+});
+
+test("listManagedPropertiesForUser deduplicates created, owned and represented properties", async () => {
+  const createdProp = {
+    id: "p1",
+    slug: "flat-1",
+    title: "2 Bed Flat",
+    purpose: "rent",
+    property_type: "apartment",
+    price_minor: 250000000,
+    currency: "NGN",
+    bedrooms: 2,
+    bathrooms: 2,
+    state: "Lagos",
+    city: "Lekki",
+    area: "Phase 1",
+    status: "draft",
+    owner_party_id: "party-1",
+    created_by_user_id: "u1",
+    updated_at: "2026-12-20T10:00:00Z",
+  };
+  const repProp = {
+    ...createdProp,
+    id: "p2",
+    slug: "duplex-2",
+    title: "3 Bed Duplex",
+    owner_party_id: "party-2",
+    created_by_user_id: "u2",
+    updated_at: "2026-12-20T12:00:00Z",
+  };
+
+  function makeQuery(rows: unknown[]) {
+    const result = Promise.resolve({ data: rows, error: null });
+    const chain = {
+      select() { return chain; },
+      or() { return result; },
+      eq() { return chain; },
+      in() { return chain; },
+      order() { return chain; },
+      limit() { return result; },
+      then: result.then.bind(result),
+    };
+    return chain;
+  }
+
+  let propertiesCall = 0;
+  let repsCall = 0;
+  const client = {
+    from(table: string) {
+      if (table === "ownership_parties") {
+        return makeQuery([
+          { id: "party-1", user_id: "u1", party_type: "individual", display_name: "Ada", created_by: "u1" },
+        ]);
+      }
+      if (table === "property_representatives") {
+        repsCall += 1;
+        return makeQuery([
+          {
+            id: "r1",
+            property_id: "p2",
+            user_id: "u1",
+            representative_role: "agent",
+            status: "active",
+            created_at: "2026-12-20T09:00:00Z",
+          },
+        ]);
+      }
+      if (table === "properties") {
+        propertiesCall += 1;
+        if (propertiesCall === 1) return makeQuery([createdProp]);
+        if (propertiesCall === 2) return makeQuery([repProp]);
+        return makeQuery([createdProp]);
+      }
+      throw new Error(`Unexpected table ${table}`);
+    },
+  } as unknown as TrueStaySupabaseClient;
+
+  const result = await listManagedPropertiesForUser(client, "u1");
+  assert.equal(repsCall, 2);
+  assert.equal(result.properties.length, 2);
+  assert.equal(result.properties[0].id, "p2");
+  assert.equal(result.properties[0].relationship, "representative");
+  assert.equal(result.properties[1].id, "p1");
+  assert.equal(result.properties[1].relationship, "owner");
 });

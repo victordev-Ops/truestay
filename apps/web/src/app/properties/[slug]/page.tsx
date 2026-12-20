@@ -145,7 +145,7 @@ export default async function PropertyDetailPage({
                 </div>
               </div>
 
-              <Link className="btn btn-primary" href="/signup">
+              <Link className="btn btn-primary" href="/list-property">
                 <PlusIcon width={16} height={16} />
                 Post a property like this
               </Link>

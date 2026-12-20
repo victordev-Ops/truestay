@@ -2,6 +2,9 @@
 
 import Link from "next/link";
 import { useEffect, useRef, useState, type ChangeEvent } from "react";
+import { getOrRecoverProfileSummary } from "@truestay/data-access";
+import { roleCanManageProperties, roleDisplayName, type UserRole } from "@truestay/types";
+import { getSupabaseBrowserClient } from "@/lib/supabase-browser";
 import { SiteFooter } from "@/components/site-footer";
 import { SiteHeader } from "@/components/site-header";
 import {
@@ -76,9 +79,42 @@ export function ListingFlowClient() {
     Array.from({ length: MEDIA_SLOT_COUNT }, () => null),
   );
   const [mediaError, setMediaError] = useState("");
+  const [roleState, setRoleState] = useState<"checking" | "guest" | "allowed" | "wrong-role">("checking");
+  const [activeRole, setActiveRole] = useState<UserRole | null>(null);
 
   const inputRefs = useRef<Array<HTMLInputElement | null>>([]);
   const createdUrls = useRef<Set<string>>(new Set());
+
+  useEffect(() => {
+    const client = getSupabaseBrowserClient();
+    if (!client) {
+      setRoleState("guest");
+      return;
+    }
+
+    let active = true;
+    void client.auth
+      .getUser()
+      .then(async ({ data }) => {
+        if (!active) return;
+        if (!data.user) {
+          setRoleState("guest");
+          return;
+        }
+        const profile = await getOrRecoverProfileSummary(client, data.user.id);
+        if (!active) return;
+        const effective = profile.active_role ?? profile.primary_role ?? null;
+        setActiveRole(effective);
+        setRoleState(roleCanManageProperties(effective) ? "allowed" : "wrong-role");
+      })
+      .catch(() => {
+        if (active) setRoleState("guest");
+      });
+
+    return () => {
+      active = false;
+    };
+  }, []);
 
   useEffect(() => {
     const urls = createdUrls.current;
@@ -292,6 +328,32 @@ export function ListingFlowClient() {
       </section>
 
       <section className="lf-shell">
+        {roleState === "wrong-role" && (
+          <div className="ws-banner ws-banner-warn" role="status">
+            <div>
+              <strong>
+                You are currently acting as {roleDisplayName(activeRole)}.
+              </strong>{" "}
+              Listing creation requires the Agent or Landlord active role (enforced by backend
+              row-level security).{" "}
+              <Link href="/account/roles" className="ws-inline-link">
+                Switch Role
+              </Link>
+            </div>
+          </div>
+        )}
+        {roleState === "guest" && (
+          <div className="ws-banner ws-banner-info" role="status">
+            <div>
+              You can preview the listing steps now. To save or submit a listing under your
+              account,{" "}
+              <Link href="/login?next=/list-property" className="ws-inline-link">
+                sign in
+              </Link>{" "}
+              as an Agent or Landlord.
+            </div>
+          </div>
+        )}
         <div className="lf-card">
           <ol className="lf-steps" aria-label="Listing progress">
             {LISTING_STEPS.map((item) => {

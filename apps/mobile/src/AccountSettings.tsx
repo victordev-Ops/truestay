@@ -1002,10 +1002,17 @@ function AccountRolesScreen({
 
   async function chooseRole(role: SelfServiceRole) {
     setNotice(null);
+    const isGranted = grantedRoles.includes(role);
     setBusyRole(role);
     try {
-      await activateSelfServiceRole(client, role);
+      await activateSelfServiceRole(client, role, { isGranted });
       await onRefreshProfile();
+      const [roles, records] = await Promise.all([
+        listGrantedRoles(client, userId),
+        listOwnRoleVerifications(client, userId),
+      ]);
+      setGrantedRoles(roles);
+      setVerifications(records);
       setNotice({
         kind: "success",
         text: `You are now using TrueStay as ${roleDisplayName(role)}.`,

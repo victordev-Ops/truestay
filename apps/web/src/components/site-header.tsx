@@ -5,6 +5,12 @@ import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { describeAuthError, signOutCurrentUser } from "@truestay/data-access";
+import {
+  roleCanManageProperties,
+  roleDisplayName,
+  roleWorkspaceInfo,
+  type UserRole,
+} from "@truestay/types";
 import { getSupabaseBrowserClient } from "@/lib/supabase-browser";
 import { PROFILE_UPDATED_EVENT } from "@/lib/auth";
 import {
@@ -37,7 +43,7 @@ type SessionUser = {
   id: string;
   email: string | null;
   name: string;
-  role: string | null;
+  role: UserRole | null;
 };
 
 type NavItem = {
@@ -53,13 +59,15 @@ type NavGroup = {
   items: NavItem[];
 };
 
-const ROLE_LABELS: Record<string, string> = {
-  tenant: "Tenant",
-  agent: "Agent",
-  landlord: "Landlord",
-  artisan: "Artisan",
-  admin: "Administrator",
-};
+function isUserRole(value: unknown): value is UserRole {
+  return (
+    value === "tenant" ||
+    value === "agent" ||
+    value === "landlord" ||
+    value === "artisan" ||
+    value === "admin"
+  );
+}
 
 function initialsFor(name: string, email: string | null): string {
   const source = name.trim() || email || "TrueStay";
@@ -129,11 +137,12 @@ export function SiteHeader() {
           ? `@${data.username}`
           : null;
 
+      const rawRole = data?.active_role ?? data?.primary_role ?? null;
       setUser({
         id: nextUser.id,
         email: nextUser.email ?? null,
         name: data?.full_name?.trim() || username || "TrueStay member",
-        role: data?.active_role ?? data?.primary_role ?? null,
+        role: isUserRole(rawRole) ? rawRole : null,
       });
       setAuthReady(true);
     }
@@ -274,7 +283,8 @@ export function SiteHeader() {
 
   const signedIn = Boolean(user);
   const role = user?.role ?? null;
-  const canManageProperties = role === "agent" || role === "landlord" || role === "admin";
+  const canManageProperties = roleCanManageProperties(role);
+  const workspace = roleWorkspaceInfo(role);
 
   const navGroups: NavGroup[] = [
     {
@@ -305,8 +315,6 @@ export function SiteHeader() {
           href: "/properties?view=featured",
           icon: <StarIcon />,
         },
-        { id: "post", label: "Post Your Property", href: "/list-property", icon: <PlusIcon /> },
-        { id: "dashboard", label: "Listing Dashboard", href: "/dashboard", icon: <ChartIcon /> },
       ],
     },
     {
@@ -320,44 +328,72 @@ export function SiteHeader() {
   ];
 
   if (signedIn) {
-    const accountItems: NavItem[] = [
-      {
-        id: "account-settings",
-        label: "Account settings",
-        href: "/account",
-        icon: <UserIcon />,
-      },
-      {
-        id: "switch-role",
-        label: "Switch Role",
-        href: "/account/roles",
-        icon: <UsersIcon />,
-      },
-      {
-        id: "security",
-        label: "Security and Access",
-        href: "/account/security",
-        icon: <LockIcon />,
-      },
-      {
-        id: "privacy",
-        label: "Privacy and Safety",
-        href: "/account/privacy",
-        icon: <ShieldIcon />,
-      },
-    ];
-
-    if (canManageProperties) {
-      accountItems.push({
-        id: "dashboard",
-        label: "Listing Dashboard",
-        href: "/dashboard",
-        icon: <ChartIcon />,
-      });
+    const workspaceItems: NavItem[] = [];
+    if (role === "agent") {
+      workspaceItems.push(
+        { id: "dashboard", label: "Agent Workspace", href: "/dashboard", icon: <ChartIcon /> },
+        { id: "post", label: "List a Property", href: "/list-property", icon: <PlusIcon /> },
+      );
+    } else if (role === "landlord") {
+      workspaceItems.push(
+        { id: "dashboard", label: "Landlord Workspace", href: "/dashboard", icon: <ChartIcon /> },
+        { id: "post", label: "Add Property / Unit", href: "/list-property", icon: <PlusIcon /> },
+      );
+    } else if (role === "artisan") {
+      workspaceItems.push(
+        { id: "dashboard", label: "Artisan Workspace", href: "/dashboard", icon: <ChartIcon /> },
+      );
+    } else if (role === "admin") {
+      workspaceItems.push(
+        { id: "dashboard", label: "Admin Overview", href: "/dashboard", icon: <ChartIcon /> },
+        { id: "post", label: "List a Property", href: "/list-property", icon: <PlusIcon /> },
+      );
+    } else {
+      workspaceItems.push(
+        { id: "dashboard", label: "Tenant Hub", href: "/dashboard", icon: <ChartIcon /> },
+      );
     }
 
-    navGroups.push({ label: "Your TrueStay", items: accountItems });
+    navGroups.splice(1, 0, {
+      label: role ? `${roleDisplayName(role)} Workspace` : "Workspace",
+      items: workspaceItems,
+    });
+
+    navGroups.push({
+      label: "Your TrueStay",
+      items: [
+        {
+          id: "account-settings",
+          label: "Account settings",
+          href: "/account",
+          icon: <UserIcon />,
+        },
+        {
+          id: "switch-role",
+          label: "Switch Role",
+          href: "/account/roles",
+          icon: <UsersIcon />,
+          hint: role ? roleDisplayName(role) : undefined,
+        },
+        {
+          id: "security",
+          label: "Security and Access",
+          href: "/account/security",
+          icon: <LockIcon />,
+        },
+        {
+          id: "privacy",
+          label: "Privacy and Safety",
+          href: "/account/privacy",
+          icon: <ShieldIcon />,
+        },
+      ],
+    });
   } else {
+    navGroups[0].items.push(
+      { id: "post", label: "Post Your Property", href: "/list-property", icon: <PlusIcon /> },
+      { id: "dashboard", label: "Listing Dashboard", href: "/dashboard", icon: <ChartIcon /> },
+    );
     navGroups.push({
       label: "Your account",
       items: [
@@ -513,6 +549,13 @@ export function SiteHeader() {
             {signedIn ? (
               <>
                 <Link
+                  className="header-signin header-desktop-only"
+                  href="/account/roles"
+                  title="Switch active role"
+                >
+                  {roleDisplayName(role)}
+                </Link>
+                <Link
                   className="header-avatar header-desktop-only"
                   href="/account"
                   aria-label="Open your account"
@@ -521,10 +564,16 @@ export function SiteHeader() {
                 </Link>
                 <Link
                   className="header-cta header-post-cta header-desktop-only"
-                  href={canManageProperties ? "/list-property" : "/signup"}
+                  href={canManageProperties ? "/list-property" : workspace.primaryCtaHref}
                 >
-                  <PlusIcon width={15} height={15} />
-                  <span>Post property</span>
+                  {canManageProperties && <PlusIcon width={15} height={15} />}
+                  <span>
+                    {canManageProperties
+                      ? role === "landlord"
+                        ? "Add unit"
+                        : "Post property"
+                      : workspace.primaryCtaLabel}
+                  </span>
                 </Link>
               </>
             ) : (
@@ -590,10 +639,10 @@ export function SiteHeader() {
             </span>
             <span className="drawer-user-copy">
               <strong>{user?.name}</strong>
-              <span>{role ? ROLE_LABELS[role] ?? role : "Complete your profile"}</span>
+              <span>{role ? `Acting as ${roleDisplayName(role)}` : "Complete your profile"}</span>
             </span>
-            <Link className="drawer-user-link" href="/account" onClick={() => setOpen(false)}>
-              Account
+            <Link className="drawer-user-link" href="/account/roles" onClick={() => setOpen(false)}>
+              Switch
               <ChevronRightIcon width={16} height={16} />
             </Link>
           </div>
@@ -663,8 +712,22 @@ export function SiteHeader() {
           ) : (
             <p className="drawer-foot-note">Find homes. Manage property life. Connect with trusted people.</p>
           )}
-          <Link className="drawer-foot-cta" href="/signup" onClick={() => setOpen(false)}>
-            {signedIn ? "List a property" : "Join TrueStay"}
+          <Link
+            className="drawer-foot-cta"
+            href={
+              signedIn
+                ? canManageProperties
+                  ? "/list-property"
+                  : "/account/roles"
+                : "/signup"
+            }
+            onClick={() => setOpen(false)}
+          >
+            {signedIn
+              ? canManageProperties
+                ? "List a property"
+                : "Switch role to list"
+              : "Join TrueStay"}
             <ArrowRightIcon width={17} height={17} />
           </Link>
         </div>

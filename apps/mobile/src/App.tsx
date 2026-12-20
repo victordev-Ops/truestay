@@ -26,7 +26,10 @@ import {
 } from "@truestay/data-access";
 import {
   ONBOARDING_OPTIONS,
+  getRoleCapabilities,
+  roleCanManageProperties,
   roleDisplayName,
+  roleWorkspaceInfo,
   type OnboardingOption,
   type UserRole,
 } from "@truestay/types";
@@ -684,9 +687,18 @@ export default function App() {
       return;
     }
 
+    if (!roleCanManageProperties(accountRole)) {
+      setNotice({
+        kind: "error",
+        text: `You are currently acting as ${roleDisplayName(accountRole)}. Switch to Agent or Landlord in Account → Switch Role to list properties.`,
+      });
+      setView("account");
+      return;
+    }
+
     setNotice({
       kind: "success",
-      text: "Property listing tools are being completed for mobile. Your account is ready; publishing is currently handled on TrueStay web.",
+      text: "Property listing tools are being completed for mobile. Your active role is ready; publishing is currently handled on TrueStay web.",
     });
   }
 
@@ -1134,6 +1146,33 @@ export default function App() {
           </video>
         </div>
       </section>
+
+      {user && accountRole && (
+        <section className="mobile-workspace-banner" aria-label="Active role workspace">
+          <div className="mobile-workspace-head">
+            <div>
+              <p className="m-kicker">{roleWorkspaceInfo(accountRole).eyebrow}</p>
+              <h2>Acting as {roleDisplayName(accountRole)}</h2>
+            </div>
+            <button
+              type="button"
+              className="mobile-header-cta"
+              onClick={() => setView("account")}
+            >
+              Switch Role
+            </button>
+          </div>
+          <p className="m-sub">{roleWorkspaceInfo(accountRole).summary}</p>
+          <ul className="mobile-workspace-caps">
+            {getRoleCapabilities(accountRole).map((capability) => (
+              <li key={capability.id}>
+                <strong>{capability.label}</strong>
+                <span>{capability.status === "live" ? "Active" : "Planned"}</span>
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
 
       <section className="mobile-discovery" aria-label="TrueStay services and discovery">
         <p className="eyebrow mobile-center">EVERYTHING PROPERTY, IN ONE PLACE</p>

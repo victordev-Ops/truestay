@@ -686,6 +686,15 @@ export async function listOwnRoleVerifications(
   return records;
 }
 
+export interface ActivateRoleOptions {
+  /**
+   * When the caller already knows whether the role is granted in user_roles,
+   * pass it here to avoid an expected failing RPC call in the browser console.
+   * Backend RPCs remain authoritative regardless of this hint.
+   */
+  isGranted?: boolean;
+}
+
 /**
  * Activate a self-service role for the signed-in account.
  * Existing granted roles are switched through switch_active_role. Roles not yet
@@ -696,9 +705,24 @@ export async function listOwnRoleVerifications(
 export async function activateSelfServiceRole(
   client: TrueStaySupabaseClient,
   role: SelfServiceRole,
+  options: ActivateRoleOptions = {},
 ): Promise<{ role: SelfServiceRole }> {
   if (!isSelfServiceRole(role)) {
     throw new TrueStayAuthError("22023", "Choose a supported non-admin role.");
+  }
+
+  if (options.isGranted === false) {
+    const request = await client.rpc("request_additional_role", { _role: role });
+    if (request.error && readError(request.error).code !== "23505") {
+      throw request.error;
+    }
+
+    const switchAfterGrant = await client.rpc("switch_active_role", { _role: role });
+    if (switchAfterGrant.error) {
+      throw switchAfterGrant.error;
+    }
+
+    return { role };
   }
 
   const firstSwitch = await client.rpc("switch_active_role", { _role: role });
@@ -721,6 +745,158 @@ export async function activateSelfServiceRole(
   }
 
   return { role };
+}
+
+export type ManagedPropertyRow = Pick<
+  Database["public"]["Tables"]["properties"]["Row"],
+  | "id"
+  | "slug"
+  | "title"
+  | "purpose"
+  | "property_type"
+  | "price_minor"
+  | "currency"
+  | "bedrooms"
+  | "bathrooms"
+  | "state"
+  | "city"
+  | "area"
+  | "status"
+  | "owner_party_id"
+  | "created_by_user_id"
+  | "updated_at"
+>;
+
+export type ManagedPropertyItem = ManagedPropertyRow & {
+  relationship: "owner" | "creator" | "representative";
+};
+
+export type OwnershipPartySummary = Pick<
+  Database["public"]["Tables"]["ownership_parties"]["Row"],
+  "id" | "user_id" | "party_type" | "display_name" | "created_by"
+>;
+
+export type RepresentativeSummary = Pick<
+  Database["public"]["Tables"]["property_representatives"]["Row"],
+  "id" | "property_id" | "user_id" | "representative_role" | "status" | "created_at"
+>;
+
+/**
+ * Load properties managed by the authenticated user (created by them, owned
+ * through an ownership party linked to their account, or assigned as an active
+ * representative). RLS remains the authoritative access boundary.
+ */
+export async function listManagedPropertiesForUser(
+  client: TrueStaySupabaseClient,
+  userId: string,
+): Promise<{
+  properties: ManagedPropertyItem[];
+  ownershipParties: OwnershipPartySummary[];
+  representatives: RepresentativeSummary[];
+}> {
+  const [partiesResult, ownRepsResult, createdPropsResult] = await Promise.all([
+    client
+      .from("ownership_parties")
+      .select("id, user_id, party_type, display_name, created_by")
+      .or(`user_id.eq.${userId},created_by.eq.${userId}`),
+    client
+      .from("property_representatives")
+      .select("id, property_id, user_id, representative_role, status, created_at")
+      .eq("user_id", userId),
+    client
+      .from("properties")
+      .select(
+        "id, slug, title, purpose, property_type, price_minor, currency, bedrooms, bathrooms, state, city, area, status, owner_party_id, created_by_user_id, updated_at",
+      )
+      .eq("created_by_user_id", userId)
+      .order("updated_at", { ascending: false })
+      .limit(50),
+  ]);
+
+  if (partiesResult.error) throw partiesResult.error;
+  if (ownRepsResult.error) throw ownRepsResult.error;
+  if (createdPropsResult.error) throw createdPropsResult.error;
+
+  const ownershipParties = (partiesResult.data ?? []) as OwnershipPartySummary[];
+  const ownReps = (ownRepsResult.data ?? []) as RepresentativeSummary[];
+  const ownedPartyIds = new Set(
+    ownershipParties
+      .filter((party) => party.user_id === userId)
+      .map((party) => party.id),
+  );
+  const representedPropertyIds = Array.from(
+    new Set(
+      ownReps
+        .filter((rep) => rep.status === "active")
+        .map((rep) => rep.property_id),
+    ),
+  );
+
+  const byId = new Map<string, ManagedPropertyItem>();
+
+  for (const row of (createdPropsResult.data ?? []) as ManagedPropertyRow[]) {
+    byId.set(row.id, {
+      ...row,
+      relationship: ownedPartyIds.has(row.owner_party_id) ? "owner" : "creator",
+    });
+  }
+
+  const missingRepIds = representedPropertyIds.filter((id) => !byId.has(id));
+  if (missingRepIds.length > 0) {
+    const { data, error } = await client
+      .from("properties")
+      .select(
+        "id, slug, title, purpose, property_type, price_minor, currency, bedrooms, bathrooms, state, city, area, status, owner_party_id, created_by_user_id, updated_at",
+      )
+      .in("id", missingRepIds)
+      .order("updated_at", { ascending: false })
+      .limit(50);
+    if (error) throw error;
+    for (const row of (data ?? []) as ManagedPropertyRow[]) {
+      byId.set(row.id, {
+        ...row,
+        relationship: ownedPartyIds.has(row.owner_party_id)
+          ? "owner"
+          : "representative",
+      });
+    }
+  }
+
+  if (ownedPartyIds.size > 0) {
+    const { data, error } = await client
+      .from("properties")
+      .select(
+        "id, slug, title, purpose, property_type, price_minor, currency, bedrooms, bathrooms, state, city, area, status, owner_party_id, created_by_user_id, updated_at",
+      )
+      .in("owner_party_id", Array.from(ownedPartyIds))
+      .order("updated_at", { ascending: false })
+      .limit(50);
+    if (error) throw error;
+    for (const row of (data ?? []) as ManagedPropertyRow[]) {
+      if (!byId.has(row.id)) {
+        byId.set(row.id, { ...row, relationship: "owner" });
+      }
+    }
+  }
+
+  const allPropertyIds = Array.from(byId.keys());
+  let representatives: RepresentativeSummary[] = ownReps;
+  if (allPropertyIds.length > 0) {
+    const { data, error } = await client
+      .from("property_representatives")
+      .select("id, property_id, user_id, representative_role, status, created_at")
+      .in("property_id", allPropertyIds)
+      .order("created_at", { ascending: false })
+      .limit(100);
+    if (error) throw error;
+    representatives = (data ?? []) as RepresentativeSummary[];
+  }
+
+  const properties = Array.from(byId.values()).sort((a, b) =>
+    b.updated_at.localeCompare(a.updated_at),
+  );
+
+  return { properties, ownershipParties, representatives };
 }
 
 function isRoleNotGrantedError(error: unknown): boolean {

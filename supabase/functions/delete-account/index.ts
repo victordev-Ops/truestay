@@ -18,6 +18,7 @@
 //   TRUESTAY_RECENT_AUTH_SECONDS  defaults to 900 (15 minutes)
 
 import { createClient, type SupabaseClient, type User } from "jsr:@supabase/supabase-js@2";
+import { corsHeaders as supabaseCorsHeaders } from "jsr:@supabase/supabase-js@2/cors";
 
 type ErrorCode =
   | "METHOD_NOT_ALLOWED"
@@ -44,14 +45,19 @@ function corsHeaders(origin: string | null): Record<string, string> {
     .map((value) => value.trim())
     .filter(Boolean);
 
+  // Inherit the SDK-maintained allow-headers list (covers x-supabase-api-version
+  // and future supabase-js headers) while keeping strict origin control.
+  const baseHeaders: Record<string, string> = {
+    ...supabaseCorsHeaders,
+    "Access-Control-Allow-Methods": "POST, OPTIONS",
+    "Access-Control-Max-Age": "86400",
+    Vary: "Origin",
+  };
+
   if (configured.length === 0) {
     return {
+      ...baseHeaders,
       "Access-Control-Allow-Origin": "*",
-      "Access-Control-Allow-Headers":
-        "authorization, x-client-info, apikey, content-type",
-      "Access-Control-Allow-Methods": "POST, OPTIONS",
-      "Access-Control-Max-Age": "86400",
-      Vary: "Origin",
     };
   }
 
@@ -62,12 +68,8 @@ function corsHeaders(origin: string | null): Record<string, string> {
   }
 
   return {
+    ...baseHeaders,
     "Access-Control-Allow-Origin": origin,
-    "Access-Control-Allow-Headers":
-      "authorization, x-client-info, apikey, content-type",
-    "Access-Control-Allow-Methods": "POST, OPTIONS",
-    "Access-Control-Max-Age": "86400",
-    Vary: "Origin",
   };
 }
 

@@ -1,479 +1,673 @@
 "use client";
 
 import Link from "next/link";
-import { useRef, useState, type KeyboardEvent } from "react";
-import { IntroVideo } from "@/components/intro-video";
+import { useCallback, useEffect, useMemo, useState } from "react";
+import {
+  activateSelfServiceRole,
+  describeAuthError,
+  describeRoleManagementError,
+  getOrRecoverProfileSummary,
+  isAuthSessionMissingError,
+  listGrantedRoles,
+  listManagedPropertiesForUser,
+  listOwnRoleVerifications,
+  type ManagedPropertyItem,
+  type OwnershipPartySummary,
+  type ProfileSummary,
+  type RepresentativeSummary,
+  type RoleVerificationSummary,
+} from "@truestay/data-access";
+import {
+  getRoleCapabilities,
+  isSelfServiceRole,
+  roleDisplayName,
+  roleWorkspaceInfo,
+  type RoleCapability,
+  type SelfServiceRole,
+  type UserRole,
+  type VerificationStatus,
+} from "@truestay/types";
+import { notifyProfileUpdated } from "@/lib/auth";
+import { getSupabaseBrowserClient } from "@/lib/supabase-browser";
 import { SiteFooter } from "@/components/site-footer";
 import { SiteHeader } from "@/components/site-header";
 import {
+  AlertIcon,
   ArrowRightIcon,
   BuildingIcon,
   CalendarIcon,
-  ChatIcon,
   CheckIcon,
+  CheckShieldIcon,
   HomeIcon,
   InfoIcon,
   KeyIcon,
   MapPinIcon,
-  SparklesIcon,
-  TagIcon,
-  UserIcon,
+  PlusIcon,
+  ReceiptIcon,
+  ShieldIcon,
   UsersIcon,
+  WrenchIcon,
 } from "@/components/icons";
 
-type ListingTab = "active" | "draft" | "inactive";
+type PropertyTab = "all" | "published" | "draft" | "inactive";
 
-type ListingIcon = typeof HomeIcon;
+function formatMinorPrice(amountMinor: number, currency: string): string {
+  const code = (currency || "NGN").trim() || "NGN";
+  try {
+    return new Intl.NumberFormat("en-NG", {
+      style: "currency",
+      currency: code,
+      maximumFractionDigits: 0,
+    }).format(amountMinor / 100);
+  } catch {
+    return `${code} ${(amountMinor / 100).toLocaleString("en-NG")}`;
+  }
+}
 
-type DashboardListing = {
-  id: string;
-  title: string;
-  area: string;
-  city: string;
-  price: string;
-  pricePeriod?: string;
-  meta: string;
-  adType: string;
-  status: string;
-  tab: ListingTab;
-  metrics: {
-    leads: number;
-    messages: number;
-    visits: number;
-  };
-  tone: "red" | "navy" | "teal" | "gold" | "plum";
-  icon: ListingIcon;
-};
+function verificationBadgeClass(status: VerificationStatus): string {
+  if (status === "verified") return "ws-pill ws-pill-live";
+  if (status === "rejected") return "ws-pill ws-pill-warn";
+  return "ws-pill ws-pill-muted";
+}
 
-const TAB_OPTIONS: readonly { id: ListingTab; label: string }[] = [
-  { id: "active", label: "Active" },
-  { id: "draft", label: "Draft" },
-  { id: "inactive", label: "Inactive" },
-];
+function verificationText(status: VerificationStatus): string {
+  if (status === "verified") return "Verified";
+  if (status === "rejected") return "Needs attention";
+  if (status === "pending") return "Pending review";
+  return "Unverified";
+}
 
-const LISTINGS: readonly DashboardListing[] = [
-  {
-    id: "lekki-2bhk",
-    title: "2 BHK Apartment in Lekki Phase 1",
-    area: "Lekki Phase 1",
-    city: "Lagos",
-    price: "₦2,500,000",
-    pricePeriod: "/ year",
-    meta: "2 BHK · Residential · Rent",
-    adType: "Rent",
-    status: "Active",
-    tab: "active",
-    metrics: { leads: 24, messages: 11, visits: 6 },
-    tone: "red",
-    icon: HomeIcon,
-  },
-  {
-    id: "wuse-duplex",
-    title: "3 BHK Duplex in Wuse 2",
-    area: "Wuse 2",
-    city: "Abuja",
-    price: "₦85,000,000",
-    pricePeriod: "/ sale",
-    meta: "3 BHK · Residential · Resale",
-    adType: "Resale",
-    status: "Active",
-    tab: "active",
-    metrics: { leads: 18, messages: 7, visits: 4 },
-    tone: "navy",
-    icon: BuildingIcon,
-  },
-  {
-    id: "yaba-flat",
-    title: "1 BHK Flat in Yaba",
-    area: "Yaba",
-    city: "Lagos",
-    price: "₦1,800,000",
-    pricePeriod: "/ year",
-    meta: "1 BHK · Residential · Rent",
-    adType: "Rent",
-    status: "Active",
-    tab: "active",
-    metrics: { leads: 31, messages: 14, visits: 9 },
-    tone: "teal",
-    icon: KeyIcon,
-  },
-  {
-    id: "gra-mini-flat",
-    title: "Mini Flat in Old GRA",
-    area: "Old GRA",
-    city: "Port Harcourt",
-    price: "₦1,200,000",
-    pricePeriod: "/ year",
-    meta: "1 BHK · Residential · Rent",
-    adType: "Rent",
-    status: "Draft",
-    tab: "draft",
-    metrics: { leads: 0, messages: 0, visits: 0 },
-    tone: "gold",
-    icon: HomeIcon,
-  },
-  {
-    id: "ajah-land",
-    title: "Residential Land in Ajah",
-    area: "Ajah",
-    city: "Lagos",
-    price: "₦18,000,000",
-    pricePeriod: "/ sale",
-    meta: "Land · Resale",
-    adType: "Resale",
-    status: "Draft",
-    tab: "draft",
-    metrics: { leads: 0, messages: 0, visits: 0 },
-    tone: "plum",
-    icon: MapPinIcon,
-  },
-  {
-    id: "owerri-self-contained",
-    title: "Self-contained in Owerri",
-    area: "New Owerri",
-    city: "Owerri",
-    price: "₦650,000",
-    pricePeriod: "/ year",
-    meta: "Studio · Residential · Rent",
-    adType: "Rent",
-    status: "Rented",
-    tab: "inactive",
-    metrics: { leads: 42, messages: 19, visits: 12 },
-    tone: "red",
-    icon: HomeIcon,
-  },
-  {
-    id: "ikeja-shop",
-    title: "Shop Space in Ikeja",
-    area: "Ikeja",
-    city: "Lagos",
-    price: "₦3,500,000",
-    pricePeriod: "/ year",
-    meta: "Shop · Commercial · Rent",
-    adType: "Rent",
-    status: "Paused",
-    tab: "inactive",
-    metrics: { leads: 15, messages: 5, visits: 2 },
-    tone: "gold",
-    icon: TagIcon,
-  },
-];
+function propertyTabForStatus(status: ManagedPropertyItem["status"]): Exclude<PropertyTab, "all"> {
+  if (status === "published") return "published";
+  if (status === "draft" || status === "pending_review") return "draft";
+  return "inactive";
+}
 
-const PERKS = [
-  {
-    title: "Dedicated relationship manager",
-    copy: "A named contact helps you position your property, price it well and follow up on serious enquiries.",
-    icon: UserIcon,
-  },
-  {
-    title: "Field visit assistance",
-    copy: "Get help arranging visits, photos and on-site checks so your listing is accurate and inspection-ready.",
-    icon: MapPinIcon,
-  },
-  {
-    title: "Priority visibility",
-    copy: "Complete listings are surfaced to more matching tenants and buyers searching across Nigeria.",
-    icon: SparklesIcon,
-  },
-] as const;
+function propertyStatusLabel(status: ManagedPropertyItem["status"]): string {
+  return status.replaceAll("_", " ");
+}
+
+function CapabilityIcon({ id }: { id: RoleCapability["id"] }) {
+  switch (id) {
+    case "discover_properties":
+      return <HomeIcon width={18} height={18} />;
+    case "book_inspections":
+    case "manage_inspection_requests":
+      return <CalendarIcon width={18} height={18} />;
+    case "pay_bills":
+    case "manage_rent_and_payments":
+      return <ReceiptIcon width={18} height={18} />;
+    case "create_listing":
+      return <PlusIcon width={18} height={18} />;
+    case "manage_listings":
+    case "manage_owned_properties":
+      return <BuildingIcon width={18} height={18} />;
+    case "authorize_agents":
+    case "manage_tenants_and_leases":
+      return <UsersIcon width={18} height={18} />;
+    case "manage_artisan_services":
+    case "receive_service_requests":
+      return <WrenchIcon width={18} height={18} />;
+    case "admin_moderation":
+      return <ShieldIcon width={18} height={18} />;
+    default:
+      return <KeyIcon width={18} height={18} />;
+  }
+}
 
 export function DashboardClient() {
-  const [activeTab, setActiveTab] = useState<ListingTab>("active");
-  const tabRefs = useRef<Record<ListingTab, HTMLButtonElement | null>>({
-    active: null,
-    draft: null,
-    inactive: null,
-  });
+  const [loading, setLoading] = useState(true);
+  const [signedOut, setSignedOut] = useState(false);
+  const [error, setError] = useState("");
+  const [notice, setNotice] = useState<{ kind: "success" | "error"; text: string } | null>(null);
+  const [userId, setUserId] = useState<string | null>(null);
+  const [profile, setProfile] = useState<ProfileSummary | null>(null);
+  const [grantedRoles, setGrantedRoles] = useState<UserRole[]>([]);
+  const [verifications, setVerifications] = useState<RoleVerificationSummary[]>([]);
+  const [properties, setProperties] = useState<ManagedPropertyItem[]>([]);
+  const [ownershipParties, setOwnershipParties] = useState<OwnershipPartySummary[]>([]);
+  const [representatives, setRepresentatives] = useState<RepresentativeSummary[]>([]);
+  const [activeTab, setActiveTab] = useState<PropertyTab>("all");
+  const [switchingRole, setSwitchingRole] = useState<SelfServiceRole | null>(null);
 
-  const counts = {
-    active: LISTINGS.filter((listing) => listing.tab === "active").length,
-    draft: LISTINGS.filter((listing) => listing.tab === "draft").length,
-    inactive: LISTINGS.filter((listing) => listing.tab === "inactive").length,
-  } satisfies Record<ListingTab, number>;
-
-  const visibleListings = LISTINGS.filter((listing) => listing.tab === activeTab);
-
-  function handleTabKeyDown(event: KeyboardEvent<HTMLButtonElement>, currentTab: ListingTab) {
-    const order = TAB_OPTIONS.map((tab) => tab.id);
-    const currentIndex = order.indexOf(currentTab);
-    let nextIndex = currentIndex;
-
-    if (event.key === "ArrowRight") {
-      nextIndex = (currentIndex + 1) % order.length;
-    } else if (event.key === "ArrowLeft") {
-      nextIndex = (currentIndex - 1 + order.length) % order.length;
-    } else if (event.key === "Home") {
-      nextIndex = 0;
-    } else if (event.key === "End") {
-      nextIndex = order.length - 1;
-    } else {
+  const loadWorkspace = useCallback(async () => {
+    const client = getSupabaseBrowserClient();
+    if (!client) {
+      setError("Workspace features are not available in this environment yet.");
+      setLoading(false);
       return;
     }
 
-    event.preventDefault();
-    const nextTab = order[nextIndex];
-    setActiveTab(nextTab);
-    tabRefs.current[nextTab]?.focus();
+    setLoading(true);
+    setError("");
+    setSignedOut(false);
+
+    try {
+      const { data: userData, error: userError } = await client.auth.getUser();
+      if (userError && !isAuthSessionMissingError(userError)) {
+        setError(
+          describeAuthError(
+            userError,
+            "We couldn’t verify your session. Check your connection and try again.",
+          ),
+        );
+        return;
+      }
+
+      const authUser = userData.user;
+      if (!authUser) {
+        setSignedOut(true);
+        setUserId(null);
+        setProfile(null);
+        return;
+      }
+
+      setUserId(authUser.id);
+      const [profileRow, roles, verificationRows] = await Promise.all([
+        getOrRecoverProfileSummary(client, authUser.id),
+        listGrantedRoles(client, authUser.id),
+        listOwnRoleVerifications(client, authUser.id),
+      ]);
+
+      setProfile(profileRow);
+      setGrantedRoles(roles);
+      setVerifications(verificationRows);
+
+      const effectiveRole = profileRow.active_role ?? profileRow.primary_role ?? null;
+      if (effectiveRole === "agent" || effectiveRole === "landlord" || effectiveRole === "admin") {
+        const managed = await listManagedPropertiesForUser(client, authUser.id);
+        setProperties(managed.properties);
+        setOwnershipParties(managed.ownershipParties);
+        setRepresentatives(managed.representatives);
+      } else {
+        setProperties([]);
+        setOwnershipParties([]);
+        setRepresentatives([]);
+      }
+    } catch (loadError) {
+      setError(
+        describeAuthError(
+          loadError,
+          "We couldn’t load your workspace right now. Please try again.",
+        ),
+      );
+    } finally {
+      setLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    void loadWorkspace();
+  }, [loadWorkspace]);
+
+  const activeRole: UserRole | null = profile?.active_role ?? profile?.primary_role ?? null;
+  const workspace = roleWorkspaceInfo(activeRole);
+  const capabilities = getRoleCapabilities(activeRole);
+  const isAdminAccount = grantedRoles.includes("admin");
+  const switchableRoles = grantedRoles.filter(
+    (role): role is SelfServiceRole => isSelfServiceRole(role),
+  );
+
+  const roleVerifications = useMemo(() => {
+    if (!activeRole) return [];
+    return verifications.filter((item) => item.role === activeRole);
+  }, [activeRole, verifications]);
+
+  const counts = useMemo(() => {
+    return {
+      all: properties.length,
+      published: properties.filter((item) => propertyTabForStatus(item.status) === "published").length,
+      draft: properties.filter((item) => propertyTabForStatus(item.status) === "draft").length,
+      inactive: properties.filter((item) => propertyTabForStatus(item.status) === "inactive").length,
+    };
+  }, [properties]);
+
+  const visibleProperties = useMemo(() => {
+    if (activeTab === "all") return properties;
+    return properties.filter((item) => propertyTabForStatus(item.status) === activeTab);
+  }, [activeTab, properties]);
+
+  const externalOwnersCount = useMemo(() => {
+    return ownershipParties.filter((party) => party.user_id === null).length;
+  }, [ownershipParties]);
+
+  const activeRepresentatives = useMemo(() => {
+    return representatives.filter((rep) => rep.status === "active");
+  }, [representatives]);
+
+  async function handleQuickSwitch(role: SelfServiceRole) {
+    if (role === activeRole || !userId) return;
+    const client = getSupabaseBrowserClient();
+    if (!client) return;
+
+    setNotice(null);
+    setSwitchingRole(role);
+    try {
+      await activateSelfServiceRole(client, role, { isGranted: true });
+      notifyProfileUpdated();
+      await loadWorkspace();
+      setNotice({
+        kind: "success",
+        text: `Switched active role to ${roleDisplayName(role)}. Your workspace and capabilities are now updated.`,
+      });
+    } catch (switchError) {
+      setNotice({
+        kind: "error",
+        text: describeRoleManagementError(switchError),
+      });
+    } finally {
+      setSwitchingRole(null);
+    }
   }
 
   return (
     <main className="home sd-page">
       <SiteHeader />
 
-      <section className="sd-hero" aria-labelledby="dashboard-title">
-        <div className="sd-hero-inner">
-          <div className="sd-hero-media">
-            <IntroVideo
-              src="/media/property-poster-post-free.webm"
-              className="sd-hero-video"
-            />
-            <span className="sd-hero-media-tag">
-              <SparklesIcon width={13} height={13} />
-              Free listing walkthrough
-            </span>
-          </div>
-
-          <div className="sd-hero-copy">
-            <p className="eyebrow">FREE PROPERTY LISTING</p>
-            <h1 id="dashboard-title">List your property for free — in minutes.</h1>
-            <p>
-              Showcase your home, land or commercial space to serious tenants and buyers across
-              Nigeria. Posting is free, and you stay in control of every enquiry.
-            </p>
-
-            <div className="sd-hero-actions">
-              <Link className="btn btn-primary sd-hero-cta" href="/list-property">
-                Start your free listing
-                <ArrowRightIcon width={17} height={17} />
-              </Link>
-              <Link className="btn btn-secondary" href="#my-listings">
-                View my listings
-              </Link>
-            </div>
-
-            <ul className="sd-hero-points" aria-label="Listing benefits">
-              <li>
-                <CheckIcon width={14} height={14} />
-                4 quick steps
-              </li>
-              <li>
-                <CheckIcon width={14} height={14} />
-                Add up to 6 photos
-              </li>
-              <li>
-                <CheckIcon width={14} height={14} />
-                Track leads, messages &amp; visits
-              </li>
-            </ul>
-          </div>
-        </div>
-      </section>
-
-      <div className="section-inner sd-main">
-        <section className="sd-listings" id="my-listings" aria-labelledby="my-listings-title">
-          <div className="sd-listings-head">
-            <div>
-              <p className="eyebrow">SELLER HUB</p>
-              <h2 id="my-listings-title">My Listings</h2>
-              <p>Track how every property is performing and pick up where you left off.</p>
-            </div>
-            <Link className="btn btn-secondary btn-sm sd-post-link" href="/list-property">
-              Post new listing
-              <ArrowRightIcon width={15} height={15} />
+      {loading ? (
+        <section className="section-inner ws-state" aria-live="polite">
+          <h1>Loading your workspace…</h1>
+          <p>Checking your active role and account records.</p>
+        </section>
+      ) : signedOut ? (
+        <section className="section-inner ws-state">
+          <p className="eyebrow">TRUESTAY WORKSPACE</p>
+          <h1>Sign in to open your role workspace.</h1>
+          <p>
+            Tenants, agents, landlords and artisans each get role-specific tools and permissions
+            enforced on the backend.
+          </p>
+          <div className="ws-actions">
+            <Link className="btn btn-primary" href="/login?next=/dashboard">
+              Sign in
+              <ArrowRightIcon width={16} height={16} />
+            </Link>
+            <Link className="btn btn-secondary" href="/signup">
+              Create account
             </Link>
           </div>
-
-          <div className="sd-tabs" role="tablist" aria-label="My listings categories">
-            {TAB_OPTIONS.map((tab) => {
-              const selected = activeTab === tab.id;
-              return (
-                <button
-                  key={tab.id}
-                  ref={(element) => {
-                    tabRefs.current[tab.id] = element;
-                  }}
-                  type="button"
-                  role="tab"
-                  id={`listing-tab-${tab.id}`}
-                  aria-selected={selected}
-                  aria-controls="my-listings-panel"
-                  tabIndex={selected ? 0 : -1}
-                  className="sd-tab"
-                  onClick={() => setActiveTab(tab.id)}
-                  onKeyDown={(event) => handleTabKeyDown(event, tab.id)}
-                >
-                  {tab.label}
-                  <span className="sd-tab-count" aria-label={`${counts[tab.id]} listings`}>
-                    {counts[tab.id]}
-                  </span>
-                </button>
-              );
-            })}
-          </div>
-
-          <div
-            id="my-listings-panel"
-            role="tabpanel"
-            aria-labelledby={`listing-tab-${activeTab}`}
-            className="sd-listings-panel"
-          >
-            {visibleListings.length > 0 ? (
-              <div className="sd-listing-grid">
-                {visibleListings.map((listing) => {
-                  const ListingIcon = listing.icon;
-                  const statusClass =
-                    listing.tab === "active"
-                      ? "sd-status-active"
-                      : listing.tab === "draft"
-                        ? "sd-status-draft"
-                        : "sd-status-inactive";
-
-                  return (
-                    <article className="sd-listing-card" key={listing.id}>
-                      <div
-                        className={`sd-listing-media sd-tone-${listing.tone}`}
-                        aria-hidden="true"
-                      >
-                        <span className="sd-listing-badge">{listing.adType}</span>
-                        <ListingIcon className="sd-listing-art" width={76} height={76} />
-                      </div>
-
-                      <span className={`sd-status ${statusClass}`}>
-                        <span className="sd-status-dot" aria-hidden="true" />
-                        {listing.status}
-                      </span>
-
-                      <div className="sd-listing-body">
-                        <div>
-                          <p className="sd-listing-location">
-                            <MapPinIcon width={13} height={13} />
-                            {listing.area}, {listing.city}
-                          </p>
-                          <h3>{listing.title}</h3>
-                          <p className="sd-listing-price">
-                            {listing.price}
-                            {listing.pricePeriod && <span>{listing.pricePeriod}</span>}
-                          </p>
-                          <p className="sd-listing-meta">{listing.meta}</p>
-                        </div>
-
-                        <div className="sd-metrics" aria-label={`${listing.title} performance`}>
-                          <div className="sd-metric">
-                            <UsersIcon width={16} height={16} />
-                            <strong>{listing.metrics.leads}</strong>
-                            <span>Leads</span>
-                          </div>
-                          <div className="sd-metric">
-                            <ChatIcon width={16} height={16} />
-                            <strong>{listing.metrics.messages}</strong>
-                            <span>Messages</span>
-                          </div>
-                          <div className="sd-metric">
-                            <CalendarIcon width={16} height={16} />
-                            <strong>{listing.metrics.visits}</strong>
-                            <span>Visits</span>
-                          </div>
-                        </div>
-                      </div>
-                    </article>
-                  );
-                })}
-              </div>
-            ) : (
-              <div className="sd-empty">
-                <strong>No {activeTab} listings yet</strong>
-                <p>Start a free listing and it will appear here as you build it.</p>
-                <Link className="btn btn-primary btn-sm" href="/list-property">
-                  Post a property
-                  <ArrowRightIcon width={15} height={15} />
-                </Link>
-              </div>
-            )}
-          </div>
-
-          <p className="sd-demo-note">
-            <InfoIcon width={14} height={14} />
-            Sample listings and metrics are shown in this preview. Live listing management will
-            connect once the backend listing workflow is enabled.
-          </p>
         </section>
-
-        <section className="sd-conversion" aria-labelledby="conversion-title">
-          <div className="sd-section-head">
-            <p className="eyebrow">MORE VISIBILITY</p>
-            <h2 id="conversion-title">Stand out and get more from every listing.</h2>
-            <p>Complete listings are easier to find, easier to trust and easier to act on.</p>
+      ) : error ? (
+        <section className="section-inner ws-state" role="alert">
+          <h1>We couldn’t load your workspace</h1>
+          <p>{error}</p>
+          <div className="ws-actions">
+            <button type="button" className="btn btn-primary" onClick={() => void loadWorkspace()}>
+              Try again
+            </button>
+            <Link className="btn btn-secondary" href="/account">
+              Open account settings
+            </Link>
           </div>
-
-          <div className="sd-conversion-grid">
-            <div className="sd-chart-card">
-              <div className="sd-chart-head">
-                <div>
-                  <p className="eyebrow">LISTING VISIBILITY</p>
-                  <h3>Standard vs TrueStay listing</h3>
+        </section>
+      ) : (
+        <>
+          <section className="ws-hero" aria-labelledby="workspace-title">
+            <div className="section-inner ws-hero-inner">
+              <div className="ws-hero-copy">
+                <div className="ws-role-row">
+                  <span className="ws-role-chip">
+                    <CheckIcon width={13} height={13} />
+                    Acting as {roleDisplayName(activeRole)}
+                  </span>
+                  <Link className="ws-switch-link" href="/account/roles">
+                    Manage roles
+                    <ArrowRightIcon width={14} height={14} />
+                  </Link>
                 </div>
-                <span className="sd-chart-pill">Visibility gain</span>
+                <p className="eyebrow">{workspace.eyebrow}</p>
+                <h1 id="workspace-title">{workspace.headline}</h1>
+                <p>{workspace.summary}</p>
+
+                <div className="ws-actions">
+                  <Link className="btn btn-primary" href={workspace.primaryCtaHref}>
+                    {workspace.primaryCtaLabel}
+                    <ArrowRightIcon width={16} height={16} />
+                  </Link>
+                  <Link className="btn btn-secondary" href="/account/roles">
+                    Switch role
+                  </Link>
+                </div>
               </div>
 
-              <div
-                className="sd-chart"
-                role="img"
-                aria-label="Visibility comparison: standard listing 10 percent, TrueStay listing 90 percent."
+              {!isAdminAccount && switchableRoles.length > 1 && (
+                <div className="ws-switcher" role="group" aria-label="Quick role switch">
+                  <span className="ws-switcher-label">Quick switch</span>
+                  <div className="ws-switcher-pills">
+                    {switchableRoles.map((role) => {
+                      const isCurrent = role === activeRole;
+                      return (
+                        <button
+                          key={role}
+                          type="button"
+                          className={`ws-switcher-pill ${isCurrent ? "is-active" : ""}`}
+                          aria-pressed={isCurrent}
+                          disabled={isCurrent || switchingRole !== null}
+                          onClick={() => void handleQuickSwitch(role)}
+                        >
+                          {switchingRole === role ? "Switching…" : roleDisplayName(role)}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
+            </div>
+          </section>
+
+          <div className="section-inner ws-main">
+            {notice && (
+              <p
+                className={`ws-banner ${notice.kind === "error" ? "ws-banner-error" : "ws-banner-success"}`}
+                role={notice.kind === "error" ? "alert" : "status"}
               >
-                <div className="sd-chart-row">
-                  <span className="sd-chart-label">Standard listing</span>
-                  <span className="sd-chart-track">
-                    <span className="sd-chart-fill sd-chart-fill-low" />
-                  </span>
-                  <strong className="sd-chart-value">10%</strong>
-                </div>
-                <div className="sd-chart-row">
-                  <span className="sd-chart-label">TrueStay listing</span>
-                  <span className="sd-chart-track">
-                    <span className="sd-chart-fill sd-chart-fill-high" />
-                  </span>
-                  <strong className="sd-chart-value sd-chart-value-high">90%</strong>
+                {notice.text}
+              </p>
+            )}
+
+            <section className="ws-section" aria-labelledby="ws-capabilities-title">
+              <div className="ws-section-head">
+                <div>
+                  <p className="eyebrow">ACTIVE ROLE CAPABILITIES</p>
+                  <h2 id="ws-capabilities-title">
+                    What you can do as {roleDisplayName(activeRole)}
+                  </h2>
                 </div>
               </div>
 
-              <div className="sd-chart-foot">
-                <strong>90% visibility with a complete TrueStay listing</strong>
-                <p>
-                  Adding clear photos, accurate details and the right ad type helps more matching
-                  tenants and buyers discover your property.
-                </p>
-              </div>
-            </div>
-
-            <div className="sd-perks">
-              <h3>Extra support, built in.</h3>
-              <p>We help you get the most from your listing from first photo to final visit.</p>
-
-              <ul className="sd-perks-list">
-                {PERKS.map((perk) => {
-                  const PerkIcon = perk.icon;
-                  return (
-                    <li className="sd-perk" key={perk.title}>
-                      <span className="sd-perk-icon" aria-hidden="true">
-                        <PerkIcon width={18} height={18} />
+              <div className="ws-cap-grid">
+                {capabilities.map((capability) => (
+                  <article className="ws-cap-card" key={capability.id}>
+                    <div className="ws-cap-top">
+                      <span className="ws-cap-icon" aria-hidden="true">
+                        <CapabilityIcon id={capability.id} />
                       </span>
-                      <div>
-                        <strong>{perk.title}</strong>
-                        <p>{perk.copy}</p>
-                      </div>
-                    </li>
-                  );
-                })}
-              </ul>
+                      <span
+                        className={
+                          capability.status === "live"
+                            ? "ws-pill ws-pill-live"
+                            : "ws-pill ws-pill-muted"
+                        }
+                      >
+                        {capability.status === "live" ? "Active" : "Planned"}
+                      </span>
+                    </div>
+                    <h3>{capability.label}</h3>
+                    <p>{capability.description}</p>
+                    {capability.href && (
+                      <Link className="ws-cap-link" href={capability.href}>
+                        Open
+                        <ArrowRightIcon width={14} height={14} />
+                      </Link>
+                    )}
+                  </article>
+                ))}
+              </div>
+            </section>
 
-              <Link className="btn btn-primary sd-perks-cta" href="/list-property">
-                Start your free listing
-                <ArrowRightIcon width={16} height={16} />
-              </Link>
-            </div>
+            {activeRole === "agent" || activeRole === "landlord" || activeRole === "admin" ? (
+              <>
+                <section className="ws-stats" aria-label="Workspace summary">
+                  <div className="ws-stat">
+                    <span>{activeRole === "landlord" ? "Properties & units" : "Managed listings"}</span>
+                    <strong>{properties.length}</strong>
+                  </div>
+                  <div className="ws-stat">
+                    <span>Published</span>
+                    <strong>{counts.published}</strong>
+                  </div>
+                  <div className="ws-stat">
+                    <span>Draft / in review</span>
+                    <strong>{counts.draft}</strong>
+                  </div>
+                  <div className="ws-stat">
+                    <span>
+                      {activeRole === "landlord"
+                        ? "Active representatives"
+                        : "Unregistered landlords"}
+                    </span>
+                    <strong>
+                      {activeRole === "landlord"
+                        ? activeRepresentatives.length
+                        : externalOwnersCount}
+                    </strong>
+                  </div>
+                </section>
+
+                <section className="ws-section" id="my-listings" aria-labelledby="ws-listings-title">
+                  <div className="ws-section-head">
+                    <div>
+                      <p className="eyebrow">
+                        {activeRole === "landlord" ? "PORTFOLIO RECORDS" : "AGENT LISTINGS"}
+                      </p>
+                      <h2 id="ws-listings-title">
+                        {activeRole === "landlord" ? "My Properties & Units" : "Managed Listings"}
+                      </h2>
+                      <p>
+                        Live records loaded from Supabase under your account’s row-level security
+                        policies.
+                      </p>
+                    </div>
+                    <Link className="btn btn-primary btn-sm" href="/list-property">
+                      <PlusIcon width={15} height={15} />
+                      {activeRole === "landlord" ? "Add unit" : "New listing"}
+                    </Link>
+                  </div>
+
+                  <div className="sd-tabs" role="tablist" aria-label="Property status filter">
+                    {(["all", "published", "draft", "inactive"] as const).map((tab) => {
+                      const selected = activeTab === tab;
+                      const label =
+                        tab === "all"
+                          ? "All"
+                          : tab === "published"
+                            ? "Published"
+                            : tab === "draft"
+                              ? "Draft / review"
+                              : "Inactive";
+                      return (
+                        <button
+                          key={tab}
+                          type="button"
+                          role="tab"
+                          aria-selected={selected}
+                          className="sd-tab"
+                          onClick={() => setActiveTab(tab)}
+                        >
+                          {label}
+                          <span className="sd-tab-count">{counts[tab]}</span>
+                        </button>
+                      );
+                    })}
+                  </div>
+
+                  {visibleProperties.length > 0 ? (
+                    <div className="ws-prop-grid">
+                      {visibleProperties.map((property) => (
+                        <article className="ws-prop-card" key={property.id}>
+                          <div className="ws-prop-head">
+                            <span className="ws-pill ws-pill-muted">
+                              {propertyStatusLabel(property.status)}
+                            </span>
+                            <span className="ws-prop-rel">{property.relationship}</span>
+                          </div>
+                          <p className="ws-prop-loc">
+                            <MapPinIcon width={13} height={13} />
+                            {[property.area, property.city, property.state]
+                              .filter(Boolean)
+                              .join(", ")}
+                          </p>
+                          <h3>{property.title}</h3>
+                          <p className="ws-prop-price">
+                            {formatMinorPrice(Number(property.price_minor), property.currency)}
+                            <span> / {property.purpose === "rent" ? "rent" : "sale"}</span>
+                          </p>
+                          <p className="ws-prop-meta">
+                            {property.property_type.replaceAll("_", " ")}
+                            {property.bedrooms !== null ? ` · ${property.bedrooms} bed` : ""}
+                            {property.bathrooms !== null ? ` · ${property.bathrooms} bath` : ""}
+                          </p>
+                          {property.status === "published" && (
+                            <Link className="ws-cap-link" href={`/properties/${property.slug}`}>
+                              View public listing
+                              <ArrowRightIcon width={14} height={14} />
+                            </Link>
+                          )}
+                        </article>
+                      ))}
+                    </div>
+                  ) : (
+                    <div className="sd-empty">
+                      <strong>
+                        {activeTab === "all"
+                          ? activeRole === "landlord"
+                            ? "No properties or units recorded yet"
+                            : "No managed listings yet"
+                          : `No ${activeTab} listings`}
+                      </strong>
+                      <p>
+                        {activeRole === "agent"
+                          ? "When you submit a listing (for landlords with or without a TrueStay account), it will appear here."
+                          : "Properties linked to your ownership parties or created under your account will appear here."}
+                      </p>
+                      <Link className="btn btn-primary btn-sm" href="/list-property">
+                        {activeRole === "landlord" ? "Add your first unit" : "Start a listing"}
+                        <ArrowRightIcon width={15} height={15} />
+                      </Link>
+                    </div>
+                  )}
+                </section>
+
+                {activeRole === "landlord" && (
+                  <section className="ws-section" aria-labelledby="ws-reps-title">
+                    <div className="ws-section-head">
+                      <div>
+                        <p className="eyebrow">DELEGATION &amp; ACCESS</p>
+                        <h2 id="ws-reps-title">Authorized Agents &amp; Representatives</h2>
+                        <p>
+                          People authorized to advertise or manage properties on your behalf.
+                        </p>
+                      </div>
+                    </div>
+                    {representatives.length > 0 ? (
+                      <div className="ws-list">
+                        {representatives.map((rep) => (
+                          <div className="ws-list-row" key={rep.id}>
+                            <div>
+                              <strong>{rep.representative_role.replaceAll("_", " ")}</strong>
+                              <p>Property ref: {rep.property_id.slice(0, 8)}…</p>
+                            </div>
+                            <span
+                              className={
+                                rep.status === "active"
+                                  ? "ws-pill ws-pill-live"
+                                  : "ws-pill ws-pill-muted"
+                              }
+                            >
+                              {rep.status}
+                            </span>
+                          </div>
+                        ))}
+                      </div>
+                    ) : (
+                      <div className="ws-note-card">
+                        <InfoIcon width={16} height={16} />
+                        <p>No authorized representatives are linked to your properties yet.</p>
+                      </div>
+                    )}
+                  </section>
+                )}
+
+                <section className="ws-section" aria-labelledby="ws-planned-title">
+                  <div className="ws-section-head">
+                    <div>
+                      <p className="eyebrow">NOT YET LIVE</p>
+                      <h2 id="ws-planned-title">
+                        {activeRole === "landlord"
+                          ? "Tenants, Leases & Rent Collection"
+                          : "Inspection Requests & Client Enquiries"}
+                      </h2>
+                    </div>
+                  </div>
+                  <div className="ws-note-card ws-note-card-warn">
+                    <AlertIcon width={16} height={16} />
+                    <p>
+                      {activeRole === "landlord"
+                        ? "Tenant rosters, lease setup, rent obligations and payment/escrow settlement are not connected to the database yet. No rent is collected or held in escrow in this environment."
+                        : "Inspection booking requests, QR check-in validation and messaging are not connected yet. The exact inspection-fee calculation and settlement policy still awaits project-owner approval."}
+                    </p>
+                  </div>
+                </section>
+              </>
+            ) : activeRole === "tenant" ? (
+              <section className="ws-section" aria-labelledby="ws-tenant-switch-title">
+                <div className="ws-section-head">
+                  <div>
+                    <p className="eyebrow">NEED MANAGEMENT TOOLS?</p>
+                    <h2 id="ws-tenant-switch-title">Switch role to act as Agent or Landlord</h2>
+                    <p>
+                      Your backend permissions follow your active role. Switching to Agent or
+                      Landlord unlocks property listing and management workspaces on the same
+                      account.
+                    </p>
+                  </div>
+                  <Link className="btn btn-primary btn-sm" href="/account/roles">
+                    Switch Role
+                    <ArrowRightIcon width={15} height={15} />
+                  </Link>
+                </div>
+              </section>
+            ) : null}
+
+            <section className="ws-section" aria-labelledby="ws-verification-title">
+              <div className="ws-section-head">
+                <div>
+                  <p className="eyebrow">TRUST &amp; VERIFICATION</p>
+                  <h2 id="ws-verification-title">Verification status for {roleDisplayName(activeRole)}</h2>
+                  <p>
+                    Identity verification and property authorization are separate processes.
+                    Activating a role does not automatically verify it.
+                  </p>
+                </div>
+              </div>
+              {roleVerifications.length > 0 ? (
+                <div className="ws-list">
+                  {roleVerifications.map((record) => (
+                    <div
+                      className="ws-list-row"
+                      key={`${record.role}-${record.verification_type}`}
+                    >
+                      <div className="ws-list-row-lead">
+                        <CheckShieldIcon width={18} height={18} />
+                        <div>
+                          <strong>
+                            {record.verification_type === "agent"
+                              ? "Agent verification"
+                              : "Identity verification"}
+                          </strong>
+                          <p>
+                            {record.verification_type === "agent"
+                              ? "One-time ₦1,500 verification fee applies when the provider is connected."
+                              : "Tracks your personal identity status independently of property ownership."}
+                          </p>
+                        </div>
+                      </div>
+                      <span className={verificationBadgeClass(record.status)}>
+                        {verificationText(record.status)}
+                      </span>
+                    </div>
+                  ))}
+                </div>
+              ) : (
+                <div className="ws-note-card">
+                  <InfoIcon width={16} height={16} />
+                  <p>No verification record has been created for this role yet.</p>
+                </div>
+              )}
+            </section>
           </div>
-        </section>
-      </div>
+        </>
+      )}
 
       <SiteFooter />
     </main>

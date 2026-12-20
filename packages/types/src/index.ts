@@ -147,6 +147,226 @@ export function selfServiceRoleInfo(
   return SELF_SERVICE_ROLE_INFO[role];
 }
 
+export type RoleAction =
+  | "discover_properties"
+  | "book_inspections"
+  | "pay_bills"
+  | "create_listing"
+  | "manage_listings"
+  | "manage_inspection_requests"
+  | "manage_owned_properties"
+  | "authorize_agents"
+  | "manage_tenants_and_leases"
+  | "manage_rent_and_payments"
+  | "manage_artisan_services"
+  | "receive_service_requests"
+  | "admin_moderation";
+
+export type RoleCapabilityStatus = "live" | "planned";
+
+export interface RoleCapability {
+  id: RoleAction;
+  label: string;
+  description: string;
+  status: RoleCapabilityStatus;
+  href?: string;
+}
+
+export interface RoleWorkspaceInfo {
+  role: UserRole;
+  label: string;
+  eyebrow: string;
+  headline: string;
+  summary: string;
+  primaryCtaLabel: string;
+  primaryCtaHref: string;
+  canManageProperties: boolean;
+  capabilities: readonly RoleCapability[];
+}
+
+export const ROLE_WORKSPACES: Record<UserRole, RoleWorkspaceInfo> = {
+  tenant: {
+    role: "tenant",
+    label: "Tenant",
+    eyebrow: "TENANT HUB",
+    headline: "Find verified homes and manage your tenancy.",
+    summary:
+      "Search rentals and sales, save properties, and request inspections. Switch to Agent or Landlord anytime to list and manage properties.",
+    primaryCtaLabel: "Browse properties",
+    primaryCtaHref: "/properties",
+    canManageProperties: false,
+    capabilities: [
+      {
+        id: "discover_properties",
+        label: "Discover homes & rentals",
+        description: "Browse and filter published residential, commercial and land listings.",
+        status: "live",
+        href: "/properties",
+      },
+      {
+        id: "book_inspections",
+        label: "Inspection bookings & QR check-in",
+        description: "Inspection fee calculation and QR confirmation require owner policy approval.",
+        status: "planned",
+      },
+      {
+        id: "pay_bills",
+        label: "Rent & bill payments",
+        description: "Payment and escrow providers are not connected yet.",
+        status: "planned",
+        href: "/bills",
+      },
+    ],
+  },
+  agent: {
+    role: "agent",
+    label: "Agent",
+    eyebrow: "AGENT WORKSPACE",
+    headline: "List properties, manage clients and track inspections.",
+    summary:
+      "Submit listings even when the landlord has no TrueStay account. Identity verification and property authorization are tracked separately.",
+    primaryCtaLabel: "List a property",
+    primaryCtaHref: "/list-property",
+    canManageProperties: true,
+    capabilities: [
+      {
+        id: "create_listing",
+        label: "Create property listings",
+        description: "Start a listing draft for landlords with or without a TrueStay account.",
+        status: "live",
+        href: "/list-property",
+      },
+      {
+        id: "manage_listings",
+        label: "Manage assigned listings",
+        description: "View properties you created or are authorized to represent.",
+        status: "live",
+        href: "/dashboard",
+      },
+      {
+        id: "manage_inspection_requests",
+        label: "Inspection requests & QR scan",
+        description: "Booking requests and QR confirmation are pending inspection-fee policy approval.",
+        status: "planned",
+      },
+    ],
+  },
+  landlord: {
+    role: "landlord",
+    label: "Landlord",
+    eyebrow: "LANDLORD WORKSPACE",
+    headline: "Manage your properties, agents and rental operations.",
+    summary:
+      "Track owned units and authorized representatives now. Tenant leases and rent collection will connect once the backend modules and payment provider are approved.",
+    primaryCtaLabel: "Add property or unit",
+    primaryCtaHref: "/list-property",
+    canManageProperties: true,
+    capabilities: [
+      {
+        id: "manage_owned_properties",
+        label: "Properties & units",
+        description: "Manage property records linked to your ownership parties.",
+        status: "live",
+        href: "/dashboard",
+      },
+      {
+        id: "authorize_agents",
+        label: "Authorized agents",
+        description: "Review active and pending representatives assigned to your properties.",
+        status: "live",
+        href: "/dashboard",
+      },
+      {
+        id: "manage_tenants_and_leases",
+        label: "Tenants & leases",
+        description: "Tenant rosters, lease agreements and announcements are not live yet.",
+        status: "planned",
+      },
+      {
+        id: "manage_rent_and_payments",
+        label: "Rent & bill management",
+        description: "Rent collection and payment tracking require an approved payment/escrow provider.",
+        status: "planned",
+        href: "/bills",
+      },
+    ],
+  },
+  artisan: {
+    role: "artisan",
+    label: "Artisan",
+    eyebrow: "ARTISAN WORKSPACE",
+    headline: "Manage your services and verification status.",
+    summary:
+      "Artisan eligibility is reviewed separately from identity verification. Service requests and payouts will activate once the marketplace backend is connected.",
+    primaryCtaLabel: "View service categories",
+    primaryCtaHref: "/services",
+    canManageProperties: false,
+    capabilities: [
+      {
+        id: "manage_artisan_services",
+        label: "Service profile & categories",
+        description: "Service catalog preview is live; profile publishing is pending backend tables.",
+        status: "planned",
+        href: "/services",
+      },
+      {
+        id: "receive_service_requests",
+        label: "Job requests & payouts",
+        description: "Client service requests and verified payouts are not live yet.",
+        status: "planned",
+      },
+    ],
+  },
+  admin: {
+    role: "admin",
+    label: "Administrator",
+    eyebrow: "ADMINISTRATION",
+    headline: "Protected administrator access.",
+    summary:
+      "Administrative moderation, verification review and audit controls are enforced server-side. Self-service role switching is disabled for admin accounts.",
+    primaryCtaLabel: "Open account",
+    primaryCtaHref: "/account",
+    canManageProperties: true,
+    capabilities: [
+      {
+        id: "admin_moderation",
+        label: "Moderation & verification review",
+        description: "Server-side admin RPCs are protected by role checks and audited.",
+        status: "live",
+      },
+    ],
+  },
+};
+
+export function roleWorkspaceInfo(
+  role: UserRole | null | undefined,
+): RoleWorkspaceInfo {
+  return ROLE_WORKSPACES[role ?? "tenant"];
+}
+
+export function getRoleCapabilities(
+  role: UserRole | null | undefined,
+): readonly RoleCapability[] {
+  return roleWorkspaceInfo(role).capabilities;
+}
+
+export function roleCanManageProperties(
+  role: UserRole | null | undefined,
+): boolean {
+  return role === "agent" || role === "landlord" || role === "admin";
+}
+
+export function canPerformRoleAction(
+  role: UserRole | null | undefined,
+  action: RoleAction,
+): boolean {
+  if (!role) return action === "discover_properties";
+  if (role === "admin") return true;
+  return ROLE_WORKSPACES[role].capabilities.some(
+    (capability) => capability.id === action,
+  );
+}
+
 export const USERNAME_MIN_LENGTH = 3;
 export const USERNAME_MAX_LENGTH = 20;
 export const USERNAME_PATTERN = /^[a-z][a-z0-9_]{2,19}$/;
