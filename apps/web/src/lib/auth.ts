@@ -8,10 +8,19 @@ import type { UserRole } from "@truestay/types";
 
 export { safeNextPath };
 
+export const PROFILE_UPDATED_EVENT = "truestay:profile-updated";
+
+/** Notify mounted header/account views after username or active-role changes. */
+export function notifyProfileUpdated(): void {
+  if (typeof window !== "undefined") {
+    window.dispatchEvent(new Event(PROFILE_UPDATED_EVENT));
+  }
+}
+
 /**
  * Decide where an authenticated user should land.
  * New/incomplete accounts always go to onboarding; completed accounts honour
- * an explicit `next` destination or their role's account/home destination.
+ * an explicit `next` destination or their active role's destination.
  * Profile-loading failures are thrown so callers can show a retry state
  * instead of sending the user to the public homepage.
  */
@@ -26,10 +35,12 @@ export async function resolvePostAuthPath(
     return "/onboarding";
   }
 
+  const activeRole = profile.active_role ?? profile.primary_role;
+
   return (
     safeNextPath(options.next) ??
     options.fallback ??
-    destinationForRole(profile.primary_role)
+    destinationForRole(activeRole)
   );
 }
 
@@ -48,7 +59,7 @@ export function destinationForRole(role: UserRole | null | undefined): string {
   }
 
   if (role === "agent" || role === "landlord") {
-    return "/account#properties";
+    return "/dashboard";
   }
 
   if (role === "artisan") {

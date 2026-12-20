@@ -1,0 +1,320 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import {
+  activateSelfServiceRole,
+  clearSessionAfterAccountDeletion,
+  clearTruestayLocalCache,
+  describeAccountDeletionError,
+  describeRoleManagementError,
+  describeUsernameError,
+  requestAccountDeletion,
+  resolveAccountDeletionMethod,
+  TrueStayAccountDeletionError,
+  TrueStayAuthError,
+  updateUsername,
+  type TrueStaySupabaseClient,
+} from "../src/client.ts";
+import {
+  SELF_SERVICE_ROLE_INFO,
+  roleDisplayName,
+  validateUsername,
+} from "@truestay/types";
+
+test("username validation normalizes and enforces shared rules", () => {
+  assert.deepEqual(validateUsername("  @Ada_2026 "), {
+    ok: true,
+    username: "ada_2026",
+  });
+  assert.equal(validateUsername("").ok, false);
+  assert.equal(validateUsername("ab").ok, false);
+  assert.equal(validateUsername("1abc").ok, false);
+  assert.equal(validateUsername("has space").ok, false);
+  assert.equal(validateUsername("a".repeat(21)).ok, false);
+  const invalid = validateUsername("Bad!");
+  assert.equal(invalid.ok, false);
+  assert.match(invalid.ok ? "" : invalid.message, /lowercase letters, numbers and underscores/i);
+});
+
+test("updateUsername writes only the normalized username for the profile", async () => {
+  let updatePayload: unknown;
+  const client = {
+    from(table: string) {
+      assert.equal(table, "profiles");
+      return {
+        update(payload: unknown) {
+          updatePayload = payload;
+          return {
+            eq(column: string, value: string) {
+              assert.equal(column, "id");
+              assert.equal(value, "u1");
+              return {
+                select(columns: string) {
+                  assert.equal(columns, "id, username");
+                  return {
+                    async maybeSingle() {
+                      return { data: { id: "u1", username: "ada_2026" }, error: null };
+                    },
+                  };
+                },
+              };
+            },
+          };
+        },
+      };
+    },
+  } as unknown as TrueStaySupabaseClient;
+
+  assert.deepEqual(await updateUsername(client, "u1", " @Ada_2026 "), {
+    username: "ada_2026",
+  });
+  assert.deepEqual(updatePayload, { username: "ada_2026" });
+
+  await assert.rejects(
+    updateUsername(client, "u1", "x"),
+    (error: unknown) =>
+      error instanceof TrueStayAuthError && error.code === "INVALID_USERNAME",
+  );
+});
+
+test("username error copy is safe and actionable", () => {
+  assert.match(
+    describeUsernameError({
+      code: "23505",
+      message: 'duplicate key value violates unique constraint "profiles_username_unique_idx"',
+    }),
+    /already taken/i,
+  );
+  assert.match(describeUsernameError({ code: "23514" }), /lowercase letters/i);
+  assert.match(describeUsernameError({ code: "28000" }), /session has expired/i);
+  assert.match(describeUsernameError({ code: "42501" }), /only change your own username/i);
+});
+
+test("activateSelfServiceRole switches granted roles and requests missing roles", async () => {
+  const calls: string[] = [];
+  const switching = {
+    async rpc(name: string, args: unknown) {
+      calls.push(`${name}:${(args as { _role: string })._role}`);
+      return { data: null, error: null };
+    },
+  } as unknown as TrueStaySupabaseClient;
+
+  assert.deepEqual(await activateSelfServiceRole(switching, "agent"), {
+    role: "agent",
+  });
+  assert.deepEqual(calls, ["switch_active_role:agent"]);
+
+  const calls2: string[] = [];
+  const requesting = {
+    async rpc(name: string) {
+      calls2.push(name);
+      if (name === "switch_active_role" && calls2.length === 1) {
+        return {
+          data: null,
+          error: { code: "42501", message: "you do not have this role" },
+        };
+      }
+      return { data: null, error: null };
+    },
+  } as unknown as TrueStaySupabaseClient;
+
+  assert.deepEqual(await activateSelfServiceRole(requesting, "landlord"), {
+    role: "landlord",
+  });
+  assert.deepEqual(calls2, [
+    "switch_active_role",
+    "request_additional_role",
+    "switch_active_role",
+  ]);
+
+  await assert.rejects(
+    activateSelfServiceRole(requesting, "admin" as never),
+    (error: unknown) =>
+      error instanceof TrueStayAuthError && error.code === "22023",
+  );
+});
+
+test("role management error copy protects admin access", () => {
+  assert.match(
+    describeRoleManagementError({
+      code: "42501",
+      message: "admin role cannot be activated here",
+    }),
+    /administrator access is protected/i,
+  );
+  assert.match(
+    describeRoleManagementError({
+      code: "42501",
+      message: "admin accounts cannot switch roles here",
+    }),
+    /administrator access is protected/i,
+  );
+  assert.match(
+    describeRoleManagementError({
+      code: "42501",
+      message: "you do not have this role",
+    }),
+    /isn’t available on this account/i,
+  );
+  assert.match(
+    describeRoleManagementError({ code: "PGRST202" }),
+    /temporarily unavailable/i,
+  );
+});
+
+test("shared role metadata excludes admin and exposes the four self-service roles", () => {
+  assert.deepEqual(Object.keys(SELF_SERVICE_ROLE_INFO).sort(), [
+    "agent",
+    "artisan",
+    "landlord",
+    "tenant",
+  ]);
+  assert.equal(roleDisplayName("admin"), "Administrator");
+  assert.equal(SELF_SERVICE_ROLE_INFO.landlord.name, "Landlord");
+});
+
+test("requestAccountDeletion invokes the Edge Function with confirmation and password", async () => {
+  let invoked: { name: string; body: unknown } | null = null;
+  const client = {
+    functions: {
+      async invoke(name: string, options: { body: unknown }) {
+        invoked = { name, body: options.body };
+        return { data: { ok: true, deleted: true }, error: null };
+      },
+    },
+  } as unknown as TrueStaySupabaseClient;
+
+  await requestAccountDeletion(client, {
+    confirmation: "DELETE",
+    password: "correct-horse",
+  });
+  assert.deepEqual(invoked, {
+    name: "delete-account",
+    body: { confirmation: "DELETE", password: "correct-horse" },
+  });
+
+  // OAuth-only accounts omit the password; the server decides whether
+  // password confirmation or a recent sign-in is required.
+  await requestAccountDeletion(client, {
+    confirmation: "DELETE",
+    password: "",
+  });
+  assert.deepEqual(invoked, {
+    name: "delete-account",
+    body: { confirmation: "DELETE" },
+  });
+});
+
+test("requestAccountDeletion parses structured Edge Function errors", async () => {
+  const client = {
+    functions: {
+      async invoke() {
+        return {
+          data: null,
+          error: {
+            name: "FunctionsHttpError",
+            context: {
+              async json() {
+                return {
+                  ok: false,
+                  error: {
+                    code: "INVALID_PASSWORD",
+                    message: "Incorrect password",
+                    retryable: false,
+                  },
+                };
+              },
+            },
+          },
+        };
+      },
+    },
+  } as unknown as TrueStaySupabaseClient;
+
+  await assert.rejects(
+    requestAccountDeletion(client, {
+      confirmation: "DELETE",
+      password: "wrong",
+    }),
+    (error: unknown) =>
+      error instanceof TrueStayAccountDeletionError &&
+      error.code === "INVALID_PASSWORD" &&
+      /incorrect/i.test(error.message) &&
+      error.retryable === false,
+  );
+});
+
+test("account deletion error copy is safe and maps required reauthentication", () => {
+  assert.match(
+    describeAccountDeletionError({ code: "PASSWORD_REQUIRED" }),
+    /current password/i,
+  );
+  assert.match(
+    describeAccountDeletionError({ code: "RECENT_LOGIN_REQUIRED" }),
+    /sign out and sign in again/i,
+  );
+  assert.match(
+    describeAccountDeletionError({ code: "AUTH_DELETE_FAILED" }),
+    /account data was removed/i,
+  );
+  assert.match(
+    describeAccountDeletionError({ code: "ACCOUNT_DELETE_FAILED" }),
+    /couldn’t delete your account/i,
+  );
+});
+
+test("clearSessionAfterAccountDeletion signs out locally and never throws", async () => {
+  let scope: unknown;
+  const client = {
+    auth: {
+      async signOut(options: { scope: string }) {
+        scope = options.scope;
+        throw new Error("network down");
+      },
+    },
+  } as unknown as TrueStaySupabaseClient;
+
+  await assert.doesNotReject(clearSessionAfterAccountDeletion(client));
+  assert.equal(scope, "local");
+});
+
+test("clearTruestayLocalCache removes only TrueStay-prefixed keys", () => {
+  const store = new Map<string, string>([
+    ["truestay.mobile.onboarding-option", "rent"],
+    ["sb-project-auth-token", "session"],
+    ["other", "value"],
+  ]);
+  const storage = {
+    get length() {
+      return store.size;
+    },
+    key(index: number) {
+      return Array.from(store.keys())[index] ?? null;
+    },
+    removeItem(key: string) {
+      store.delete(key);
+    },
+  };
+
+  assert.equal(clearTruestayLocalCache(storage), 1);
+  assert.equal(store.has("truestay.mobile.onboarding-option"), false);
+  assert.equal(store.has("sb-project-auth-token"), true);
+  assert.equal(store.has("other"), true);
+});
+
+test("resolveAccountDeletionMethod requires password only for password identities", () => {
+  assert.equal(
+    resolveAccountDeletionMethod({
+      identities: [{ provider: "email" }, { provider: "google" }],
+      app_metadata: {},
+    }),
+    "password",
+  );
+  assert.equal(
+    resolveAccountDeletionMethod({
+      identities: [{ provider: "google" }],
+      app_metadata: { provider: "google", providers: ["google"] },
+    }),
+    "recent_login",
+  );
+  assert.equal(resolveAccountDeletionMethod(null), "recent_login");
+});

@@ -86,6 +86,44 @@ export function isSelfServiceRole(value: string): value is SelfServiceRole {
   return (SELF_SERVICE_ROLES as readonly string[]).includes(value);
 }
 
+export interface SelfServiceRoleInfo {
+  role: SelfServiceRole;
+  name: string;
+  description: string;
+  icon: "home" | "users" | "building" | "wrench";
+}
+
+/**
+ * Shared role metadata for onboarding and Account → Switch Role screens.
+ * Admin is intentionally excluded: it is never self-selectable.
+ */
+export const SELF_SERVICE_ROLE_INFO: Record<SelfServiceRole, SelfServiceRoleInfo> = {
+  tenant: {
+    role: "tenant",
+    name: "Tenant",
+    description: "Search rentals, book inspections and manage your tenancy.",
+    icon: "home",
+  },
+  agent: {
+    role: "agent",
+    name: "Agent",
+    description: "Represent properties, manage inspections and connect with clients.",
+    icon: "users",
+  },
+  landlord: {
+    role: "landlord",
+    name: "Landlord",
+    description: "Manage your properties, tenants and rental activity.",
+    icon: "building",
+  },
+  artisan: {
+    role: "artisan",
+    name: "Artisan",
+    description: "Offer trusted property-related services to customers.",
+    icon: "wrench",
+  },
+};
+
 export function roleDisplayName(role: UserRole | null | undefined): string {
   switch (role) {
     case "tenant":
@@ -103,6 +141,53 @@ export function roleDisplayName(role: UserRole | null | undefined): string {
   }
 }
 
+export function selfServiceRoleInfo(
+  role: SelfServiceRole,
+): SelfServiceRoleInfo {
+  return SELF_SERVICE_ROLE_INFO[role];
+}
+
+export const USERNAME_MIN_LENGTH = 3;
+export const USERNAME_MAX_LENGTH = 20;
+export const USERNAME_PATTERN = /^[a-z][a-z0-9_]{2,19}$/;
+
+/** Trim, remove a leading @, and lowercase before validation. */
+export function normalizeUsername(value: string): string {
+  return value.trim().replace(/^@+/, "").toLowerCase();
+}
+
+export type UsernameValidation =
+  | { ok: true; username: string }
+  | { ok: false; message: string };
+
+/**
+ * Shared username validation. Matches the public.profiles check constraint:
+ * lowercase, 3–20 characters, starts with a letter, letters/numbers/underscores.
+ */
+export function validateUsername(value: string): UsernameValidation {
+  const username = normalizeUsername(value);
+  if (!username) {
+    return { ok: false, message: "Enter a username." };
+  }
+  if (
+    username.length < USERNAME_MIN_LENGTH ||
+    username.length > USERNAME_MAX_LENGTH
+  ) {
+    return {
+      ok: false,
+      message: `Username must be ${USERNAME_MIN_LENGTH}–${USERNAME_MAX_LENGTH} characters.`,
+    };
+  }
+  if (!USERNAME_PATTERN.test(username)) {
+    return {
+      ok: false,
+      message:
+        "Use lowercase letters, numbers and underscores, starting with a letter.",
+    };
+  }
+  return { ok: true, username };
+}
+
 export type VerificationStatus =
   | "unverified"
   | "pending"
@@ -114,7 +199,9 @@ export type VerificationType = "identity" | "agent";
 export interface UserProfile {
   id: string;
   fullName: string;
+  username: string | null;
   avatarPath: string | null;
+  activeRole: UserRole | null;
   roles: UserRole[];
   createdAt: string;
   updatedAt: string;

@@ -71,11 +71,16 @@ export default function Home() {
   const [bedrooms, setBedrooms] = useState("all");
   const [maxPrice, setMaxPrice] = useState("");
   const [savedIds, setSavedIds] = useState<string[]>([]);
+  const [accountDeleted, setAccountDeleted] = useState(false);
 
   useEffect(() => {
     const params = new URLSearchParams(window.location.search);
     const purpose = params.get("purpose");
     const type = params.get("type");
+
+    if (params.get("account") === "deleted") {
+      setAccountDeleted(true);
+    }
 
     if (type === "commercial") {
       setSearchMode("commercial");
@@ -210,6 +215,19 @@ export default function Home() {
   return (
     <main className="home hp-page">
       <SiteHeader />
+
+      {accountDeleted && (
+        <div className="hp-container home-account-deleted" role="status">
+          <p>Your TrueStay account has been deleted. You have been signed out.</p>
+          <button
+            type="button"
+            onClick={() => setAccountDeleted(false)}
+            aria-label="Dismiss account deletion message"
+          >
+            ×
+          </button>
+        </div>
+      )}
 
       <section className="hp-hero" id="home" aria-labelledby="hero-title">
         <div className="hp-container hp-intro-grid">

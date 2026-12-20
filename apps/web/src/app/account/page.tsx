@@ -1,11 +1,12 @@
 import type { Metadata } from "next";
-import { AccountClient } from "@/components/account-client";
+import { AccountOverview } from "@/components/account/account-overview";
 
 export const metadata: Metadata = {
-  title: "Your account | TrueStay",
-  description: "Manage your TrueStay profile, messages, bookings, properties and payment history.",
+  title: "Settings | TrueStay",
+  description:
+    "Manage your TrueStay account, username, active role, security and privacy settings.",
 };
 
 export default function AccountPage() {
-  return <AccountClient />;
+  return <AccountOverview />;
 }

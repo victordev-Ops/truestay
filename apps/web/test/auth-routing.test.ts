@@ -40,6 +40,7 @@ function clientWithProfile(result: { data: ProfileSummary | null; error: unknown
 const baseProfile: ProfileSummary = {
   id: "u1",
   full_name: "Ada",
+  username: "ada",
   primary_role: null,
   active_role: null,
   avatar_path: null,
@@ -72,15 +73,23 @@ test("resolvePostAuthPath honours safe next, then fallback, then role destinatio
   );
   assert.equal(
     await resolvePostAuthPath(landlordClient.client, "u1"),
-    "/account#properties",
+    "/dashboard",
   );
 
   const agentClient = clientWithProfile({
     data: { ...baseProfile, primary_role: "agent", active_role: "agent" },
     error: null,
   });
-  assert.equal(await resolvePostAuthPath(agentClient.client, "u1"), "/account#properties");
+  assert.equal(await resolvePostAuthPath(agentClient.client, "u1"), "/dashboard");
+
+  const switchedClient = clientWithProfile({
+    data: { ...baseProfile, primary_role: "agent", active_role: "tenant" },
+    error: null,
+  });
+  assert.equal(await resolvePostAuthPath(switchedClient.client, "u1"), "/");
+
   assert.equal(destinationForRole("tenant"), "/");
+  assert.equal(destinationForRole("landlord"), "/dashboard");
   assert.equal(destinationForRole("artisan"), "/account");
   assert.equal(destinationForRole("admin"), "/account");
 });

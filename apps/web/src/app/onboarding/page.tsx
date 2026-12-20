@@ -83,7 +83,9 @@ export default function OnboardingPage() {
         if (!active) return;
 
         if (profile.primary_role) {
-          router.replace(destinationForRole(profile.primary_role));
+          router.replace(
+            destinationForRole(profile.active_role ?? profile.primary_role),
+          );
           router.refresh();
           return;
         }
@@ -157,7 +159,7 @@ export default function OnboardingPage() {
       if (result.status === "conflict") {
         setConflictRole(result.currentRole);
         setError(
-          `Your account already has the ${roleDisplayName(result.currentRole)} primary role. Each account has one primary role; request an additional role from your account instead.`,
+          `Your account already has the ${roleDisplayName(result.currentRole)} primary role. Each account has one primary role; request an additional role from Account → Switch Role instead.`,
         );
         setStatus("ready");
         return;
@@ -289,7 +291,8 @@ export default function OnboardingPage() {
             <p className="auth-eyebrow">ONE ACCOUNT, YOUR WAY</p>
             <h1>How will you use TrueStay?</h1>
             <p className="auth-description">
-              Choose your primary role. You can request additional roles later.
+              Choose your primary role. You can request additional roles later from Account →
+              Switch Role.
             </p>
 
             <div className="role-grid" role="group" aria-label="Choose your account type">
@@ -337,7 +340,7 @@ export default function OnboardingPage() {
             <h1>You’re almost set.</h1>
             <p className="auth-description">
               TrueStay will save this role to your profile. You can request additional roles later
-              from your account.
+              from Account → Switch Role.
             </p>
 
             <div className="onboarding-summary">

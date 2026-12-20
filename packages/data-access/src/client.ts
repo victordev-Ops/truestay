@@ -10,9 +10,12 @@ import {
 } from "@supabase/supabase-js";
 import {
   isSelfServiceRole,
+  validateUsername,
   type Database,
   type SelfServiceRole,
   type UserRole,
+  type VerificationStatus,
+  type VerificationType,
 } from "@truestay/types";
 
 export type TrueStaySupabaseClient = SupabaseClient<Database>;
@@ -487,7 +490,7 @@ export async function getMyProfile(
 
 export type ProfileSummary = Pick<
   Database["public"]["Tables"]["profiles"]["Row"],
-  "id" | "full_name" | "primary_role" | "active_role" | "avatar_path"
+  "id" | "full_name" | "username" | "primary_role" | "active_role" | "avatar_path"
 >;
 
 /**
@@ -501,7 +504,7 @@ export async function getProfileSummary(
 ): Promise<ProfileSummary | null> {
   const { data, error } = await client
     .from("profiles")
-    .select("id, full_name, primary_role, active_role, avatar_path")
+    .select("id, full_name, username, primary_role, active_role, avatar_path")
     .eq("id", userId)
     .maybeSingle();
 
@@ -540,6 +543,233 @@ export async function getOrRecoverProfileSummary(
   }
 
   return recovered;
+}
+
+/** Save the authenticated user's own username (validated and unique in Postgres). */
+export async function updateUsername(
+  client: TrueStaySupabaseClient,
+  userId: string,
+  rawUsername: string,
+): Promise<{ username: string }> {
+  const validation = validateUsername(rawUsername);
+  if (!validation.ok) {
+    throw new TrueStayAuthError("INVALID_USERNAME", validation.message);
+  }
+
+  const { data, error } = await client
+    .from("profiles")
+    .update({ username: validation.username })
+    .eq("id", userId)
+    .select("id, username")
+    .maybeSingle();
+
+  if (error) {
+    throw error;
+  }
+  if (!data) {
+    throw new TrueStayAuthError(
+      "PROFILE_UPDATE_FAILED",
+      "Your profile could not be updated. Please try again.",
+    );
+  }
+
+  return { username: data.username ?? validation.username };
+}
+
+/** Safe user-facing copy for username update failures. */
+export function describeUsernameError(error: unknown): string {
+  if (error instanceof TrueStayAuthError && error.code === "INVALID_USERNAME") {
+    return error.message;
+  }
+
+  const { code, message } = readError(error);
+  const text = message.toLowerCase();
+
+  if (
+    code === "23505" ||
+    text.includes("profiles_username_unique_idx") ||
+    text.includes("duplicate key") ||
+    text.includes("already taken")
+  ) {
+    return "That username is already taken. Try another one.";
+  }
+  if (code === "23514" || text.includes("profiles_username_format")) {
+    return "Use lowercase letters, numbers and underscores, starting with a letter.";
+  }
+  if (code === "28000" || text.includes("authentication required")) {
+    return "Your session has expired. Please sign in again.";
+  }
+  if (code === "42501" || text.includes("row-level security")) {
+    return "You can only change your own username.";
+  }
+  if (code === "42883" || code === "PGRST202") {
+    return "Profile updates are temporarily unavailable. Please try again shortly.";
+  }
+  if (text.includes("failed to fetch") || text.includes("network")) {
+    return "We couldn’t reach TrueStay. Check your connection and try again.";
+  }
+
+  return "We couldn’t save your username. Please try again.";
+}
+
+export type RoleVerificationSummary = {
+  role: SelfServiceRole;
+  verification_type: VerificationType;
+  status: VerificationStatus;
+};
+
+/** Read the roles granted to a user. Admin is returned so UIs can protect it. */
+export async function listGrantedRoles(
+  client: TrueStaySupabaseClient,
+  userId: string,
+): Promise<UserRole[]> {
+  const { data, error } = await client
+    .from("user_roles")
+    .select("role")
+    .eq("user_id", userId);
+
+  if (error) {
+    throw error;
+  }
+
+  const roles: UserRole[] = [];
+  for (const row of data ?? []) {
+    const role = (row as { role?: unknown }).role;
+    if (
+      role === "tenant" ||
+      role === "agent" ||
+      role === "landlord" ||
+      role === "artisan" ||
+      role === "admin"
+    ) {
+      roles.push(role);
+    }
+  }
+  return roles;
+}
+
+/** Read the caller's verification records. Verification is separate from activation. */
+export async function listOwnRoleVerifications(
+  client: TrueStaySupabaseClient,
+  userId: string,
+): Promise<RoleVerificationSummary[]> {
+  const { data, error } = await client
+    .from("role_verifications")
+    .select("role, verification_type, status")
+    .eq("user_id", userId);
+
+  if (error) {
+    throw error;
+  }
+
+  const records: RoleVerificationSummary[] = [];
+  for (const row of data ?? []) {
+    const role = (row as { role?: unknown }).role;
+    const verificationType = (row as { verification_type?: unknown }).verification_type;
+    const status = (row as { status?: unknown }).status;
+    if (
+      typeof role === "string" &&
+      isSelfServiceRole(role) &&
+      (verificationType === "identity" || verificationType === "agent") &&
+      (status === "unverified" ||
+        status === "pending" ||
+        status === "verified" ||
+        status === "rejected")
+    ) {
+      records.push({
+        role,
+        verification_type: verificationType,
+        status,
+      });
+    }
+  }
+  return records;
+}
+
+/**
+ * Activate a self-service role for the signed-in account.
+ * Existing granted roles are switched through switch_active_role. Roles not yet
+ * granted are requested through request_additional_role (which records pending
+ * verification separately) and then switched. Admin is rejected in both the
+ * client helper and the database RPCs.
+ */
+export async function activateSelfServiceRole(
+  client: TrueStaySupabaseClient,
+  role: SelfServiceRole,
+): Promise<{ role: SelfServiceRole }> {
+  if (!isSelfServiceRole(role)) {
+    throw new TrueStayAuthError("22023", "Choose a supported non-admin role.");
+  }
+
+  const firstSwitch = await client.rpc("switch_active_role", { _role: role });
+  if (!firstSwitch.error) {
+    return { role };
+  }
+
+  if (!isRoleNotGrantedError(firstSwitch.error)) {
+    throw firstSwitch.error;
+  }
+
+  const request = await client.rpc("request_additional_role", { _role: role });
+  if (request.error && readError(request.error).code !== "23505") {
+    throw request.error;
+  }
+
+  const secondSwitch = await client.rpc("switch_active_role", { _role: role });
+  if (secondSwitch.error) {
+    throw secondSwitch.error;
+  }
+
+  return { role };
+}
+
+function isRoleNotGrantedError(error: unknown): boolean {
+  const { code, message } = readError(error);
+  return code === "42501" && message.toLowerCase().includes("you do not have this role");
+}
+
+/** Safe user-facing copy for role switching/activation failures. */
+export function describeRoleManagementError(error: unknown): string {
+  const { code, message } = readError(error);
+  const text = message.toLowerCase();
+
+  if (code === "28000" || text.includes("authentication required")) {
+    return "Your session has expired. Please sign in again.";
+  }
+  if (
+    text.includes("admin role") ||
+    text.includes("admin accounts cannot") ||
+    text.includes("admin role cannot")
+  ) {
+    return "Administrator access is protected and cannot be selected or granted here.";
+  }
+  if (text.includes("account is deleted")) {
+    return "This account is no longer active.";
+  }
+  if (text.includes("you do not have this role")) {
+    return "That role isn’t available on this account yet.";
+  }
+  if (code === "22023" || text.includes("choose a valid non-admin role")) {
+    return "Choose a supported role.";
+  }
+  if (code === "23505" || text.includes("already has this role")) {
+    return "This role is already on your account.";
+  }
+  if (code === "P0002" || text.includes("profile not found")) {
+    return "Your profile is not ready yet. Refresh and try again.";
+  }
+  if (
+    code === "42883" ||
+    code === "PGRST202" ||
+    text.includes("could not find the function")
+  ) {
+    return "Role switching is temporarily unavailable. Please try again shortly.";
+  }
+  if (text.includes("failed to fetch") || text.includes("network")) {
+    return "We couldn’t reach TrueStay. Check your connection and try again.";
+  }
+
+  return "We couldn’t update your active role. Please try again.";
 }
 
 /** Persist the user's first self-service role through the audited RPC. */
@@ -774,4 +1004,276 @@ export function describeOnboardingError(error: unknown): string {
   }
 
   return "We couldn’t save your role. Please check your connection and try again.";
+}
+
+export class TrueStayAccountDeletionError extends TrueStayAuthError {
+  readonly retryable: boolean;
+
+  constructor(code: string, message: string, retryable = false) {
+    super(code, message);
+    this.name = "TrueStayAccountDeletionError";
+    this.retryable = retryable;
+  }
+}
+
+export interface AccountDeletionInput {
+  confirmation: string;
+  password?: string;
+}
+
+type FunctionErrorPayload = {
+  code: string;
+  retryable: boolean;
+};
+
+async function extractFunctionError(error: unknown): Promise<FunctionErrorPayload> {
+  const value =
+    typeof error === "object" && error !== null
+      ? (error as { context?: unknown; status?: unknown })
+      : null;
+
+  const context = value?.context;
+  if (
+    context &&
+    typeof context === "object" &&
+    "json" in context &&
+    typeof (context as { json?: unknown }).json === "function"
+  ) {
+    try {
+      const payload = await (context as { json: () => Promise<unknown> }).json();
+      if (payload && typeof payload === "object" && "error" in payload) {
+        const nested = (payload as { error?: unknown }).error;
+        if (nested && typeof nested === "object") {
+          const code = (nested as { code?: unknown }).code;
+          const retryable = (nested as { retryable?: unknown }).retryable;
+          if (typeof code === "string" && code.length > 0) {
+            return { code, retryable: retryable === true };
+          }
+        }
+      }
+    } catch {
+      // Fall through to safe generic handling below.
+    }
+  }
+
+  const read = readError(error);
+  const status = typeof value?.status === "number" ? value.status : undefined;
+  const text = read.message.toLowerCase();
+
+  if (
+    status === 404 ||
+    read.code === "PGRST202" ||
+    text.includes("function not found") ||
+    text.includes("failed to send a request") ||
+    text.includes("not found")
+  ) {
+    return { code: "ACCOUNT_DELETE_UNAVAILABLE", retryable: true };
+  }
+  if (read.code) {
+    return { code: read.code, retryable: false };
+  }
+  if (text.includes("failed to fetch") || text.includes("network")) {
+    return { code: "NETWORK_ERROR", retryable: true };
+  }
+  return { code: "ACCOUNT_DELETE_FAILED", retryable: true };
+}
+
+/**
+ * Invoke the server-verified account deletion Edge Function.
+ * The browser/mobile client never receives service-role credentials.
+ */
+export async function requestAccountDeletion(
+  client: TrueStaySupabaseClient,
+  input: AccountDeletionInput,
+): Promise<void> {
+  const body: Record<string, unknown> = {
+    confirmation: input.confirmation,
+  };
+  if (input.password) {
+    body.password = input.password;
+  }
+
+  let data: unknown = null;
+  let error: unknown = null;
+  try {
+    const result = await client.functions.invoke("delete-account", { body });
+    data = result.data;
+    error = result.error;
+  } catch (thrown) {
+    error = thrown;
+  }
+
+  if (error) {
+    const parsed = await extractFunctionError(error);
+    throw new TrueStayAccountDeletionError(
+      parsed.code,
+      describeAccountDeletionError(new TrueStayAuthError(parsed.code, "")),
+      parsed.retryable,
+    );
+  }
+
+  const payload =
+    typeof data === "object" && data !== null
+      ? (data as { ok?: unknown; error?: { code?: unknown; retryable?: unknown } })
+      : null;
+
+  if (payload?.error && typeof payload.error === "object") {
+    const code =
+      typeof payload.error.code === "string"
+        ? payload.error.code
+        : "ACCOUNT_DELETE_FAILED";
+    throw new TrueStayAccountDeletionError(
+      code,
+      describeAccountDeletionError(new TrueStayAuthError(code, "")),
+      payload.error.retryable === true,
+    );
+  }
+
+  if (payload?.ok !== true) {
+    throw new TrueStayAccountDeletionError(
+      "ACCOUNT_DELETE_FAILED",
+      "We couldn’t delete your account. Please try again.",
+      true,
+    );
+  }
+}
+
+/** Safe user-facing copy for server-side account deletion failures. */
+export function describeAccountDeletionError(error: unknown): string {
+  const { code, message } = readError(error);
+  const text = message.toLowerCase();
+
+  if (code === "PASSWORD_REQUIRED") {
+    return "Enter your current password to confirm account deletion.";
+  }
+  if (code === "INVALID_PASSWORD") {
+    return "The password you entered is incorrect.";
+  }
+  if (code === "RECENT_LOGIN_REQUIRED") {
+    return "For security, sign out and sign in again before deleting your account.";
+  }
+  if (code === "CONFIRMATION_REQUIRED") {
+    return "Type DELETE to confirm account deletion.";
+  }
+  if (
+    code === "UNAUTHORIZED" ||
+    code === "28000" ||
+    text.includes("authentication required") ||
+    text.includes("session")
+  ) {
+    return "Your session has expired. Sign in again to delete your account.";
+  }
+  if (code === "RATE_LIMITED") {
+    return "Too many attempts. Please wait a moment and try again.";
+  }
+  if (code === "ACCOUNT_DELETE_UNAVAILABLE") {
+    return "Account deletion isn’t available in this environment yet. Please try again later or contact support.";
+  }
+  if (code === "STORAGE_CLEANUP_FAILED") {
+    return "We couldn’t remove your profile photo. Please try again.";
+  }
+  if (code === "AUTH_DELETE_FAILED") {
+    return "Your account data was removed, but we couldn’t finish closing the sign-in record. Try again or contact support.";
+  }
+  if (code === "ACCOUNT_DELETE_FAILED" || code === "PROFILE_READ_FAILED") {
+    return "We couldn’t delete your account right now. Please try again.";
+  }
+  if (code === "SERVICE_UNAVAILABLE") {
+    return "Account deletion isn’t available right now. Please try again later.";
+  }
+  if (code === "NETWORK_ERROR") {
+    return "We couldn’t reach TrueStay. Check your connection and try again.";
+  }
+  if (text.includes("failed to fetch") || text.includes("network")) {
+    return "We couldn’t reach TrueStay. Check your connection and try again.";
+  }
+
+  return "We couldn’t delete your account. Please try again or contact support.";
+}
+
+export type AccountDeletionMethod = "password" | "recent_login";
+
+/**
+ * Decide which reauthentication the delete-account UI should request.
+ * Password identities require the current password; OAuth-only accounts rely
+ * on the Edge Function's recent-sign-in check.
+ */
+export function resolveAccountDeletionMethod(
+  user:
+    | {
+        identities?: Array<{ provider?: string | null }> | null;
+        app_metadata?: Record<string, unknown> | null;
+      }
+    | null
+    | undefined,
+): AccountDeletionMethod {
+  const providers = new Set<string>();
+
+  for (const identity of user?.identities ?? []) {
+    if (typeof identity?.provider === "string" && identity.provider) {
+      providers.add(identity.provider);
+    }
+  }
+
+  const appProviders = user?.app_metadata?.providers;
+  if (Array.isArray(appProviders)) {
+    for (const provider of appProviders) {
+      if (typeof provider === "string" && provider) providers.add(provider);
+    }
+  }
+  const appProvider = user?.app_metadata?.provider;
+  if (typeof appProvider === "string" && appProvider) {
+    providers.add(appProvider);
+  }
+
+  return providers.has("email") ? "password" : "recent_login";
+}
+
+/**
+ * Clear the local Supabase session after the Auth user has been deleted.
+ * `scope: "local"` removes device storage before attempting any network call,
+ * so a deleted account can never remain signed in on this device.
+ */
+export async function clearSessionAfterAccountDeletion(
+  client: TrueStaySupabaseClient,
+): Promise<void> {
+  try {
+    await client.auth.signOut({ scope: "local" });
+  } catch {
+    // Local removal is attempted before network revocation in supabase-js.
+    // Callers still redirect/clear app state after a successful deletion.
+  }
+}
+
+export interface RemovableStorage {
+  readonly length: number;
+  key(index: number): string | null;
+  removeItem(key: string): void;
+}
+
+/** Remove TrueStay-prefixed local cache keys after account deletion. */
+export function clearTruestayLocalCache(
+  storage: RemovableStorage | null | undefined,
+  prefixes: readonly string[] = ["truestay."],
+): number {
+  if (!storage) return 0;
+
+  const keys: string[] = [];
+  for (let index = 0; index < storage.length; index += 1) {
+    const key = storage.key(index);
+    if (key && prefixes.some((prefix) => key.startsWith(prefix))) {
+      keys.push(key);
+    }
+  }
+
+  let removed = 0;
+  for (const key of keys) {
+    try {
+      storage.removeItem(key);
+      removed += 1;
+    } catch {
+      // Ignore unavailable storage entries.
+    }
+  }
+  return removed;
 }

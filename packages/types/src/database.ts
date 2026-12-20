@@ -16,27 +16,33 @@ export type Database = {
         Row: {
           id: string;
           full_name: string;
+          username: string | null;
           avatar_path: string | null;
           primary_role: Database["public"]["Enums"]["app_role"] | null;
           active_role: Database["public"]["Enums"]["app_role"] | null;
+          deleted_at: string | null;
           created_at: string;
           updated_at: string;
         };
         Insert: {
           id: string;
           full_name?: string;
+          username?: string | null;
           avatar_path?: string | null;
           primary_role?: Database["public"]["Enums"]["app_role"] | null;
           active_role?: Database["public"]["Enums"]["app_role"] | null;
+          deleted_at?: string | null;
           created_at?: string;
           updated_at?: string;
         };
         Update: {
           id?: string;
           full_name?: string;
+          username?: string | null;
           avatar_path?: string | null;
           primary_role?: Database["public"]["Enums"]["app_role"] | null;
           active_role?: Database["public"]["Enums"]["app_role"] | null;
+          deleted_at?: string | null;
           created_at?: string;
           updated_at?: string;
         };
@@ -84,6 +90,51 @@ export type Database = {
           role?: Database["public"]["Enums"]["app_role"];
           granted_at?: string;
           granted_by?: string | null;
+        };
+        Relationships: [];
+      };
+      role_verifications: {
+        Row: {
+          user_id: string;
+          role: Database["public"]["Enums"]["app_role"];
+          verification_type: Database["public"]["Enums"]["verification_type"];
+          status: Database["public"]["Enums"]["verification_status"];
+          provider: string | null;
+          provider_reference: string | null;
+          submitted_at: string | null;
+          reviewed_by: string | null;
+          reviewed_at: string | null;
+          rejection_reason: string | null;
+          created_at: string;
+          updated_at: string;
+        };
+        Insert: {
+          user_id: string;
+          role: Database["public"]["Enums"]["app_role"];
+          verification_type: Database["public"]["Enums"]["verification_type"];
+          status?: Database["public"]["Enums"]["verification_status"];
+          provider?: string | null;
+          provider_reference?: string | null;
+          submitted_at?: string | null;
+          reviewed_by?: string | null;
+          reviewed_at?: string | null;
+          rejection_reason?: string | null;
+          created_at?: string;
+          updated_at?: string;
+        };
+        Update: {
+          user_id?: string;
+          role?: Database["public"]["Enums"]["app_role"];
+          verification_type?: Database["public"]["Enums"]["verification_type"];
+          status?: Database["public"]["Enums"]["verification_status"];
+          provider?: string | null;
+          provider_reference?: string | null;
+          submitted_at?: string | null;
+          reviewed_by?: string | null;
+          reviewed_at?: string | null;
+          rejection_reason?: string | null;
+          created_at?: string;
+          updated_at?: string;
         };
         Relationships: [];
       };
@@ -554,8 +605,19 @@ export type Database = {
       complete_role_onboarding: { Args: { _role: Database["public"]["Enums"]["app_role"] }; Returns: undefined; };
       request_additional_role: { Args: { _role: Database["public"]["Enums"]["app_role"] }; Returns: undefined; };
       switch_active_role: { Args: { _role: Database["public"]["Enums"]["app_role"] }; Returns: undefined; };
+      delete_account_data: {
+        Args: { _user_id: string };
+        Returns: Json;
+      };
       admin_review_role_verification: { Args: { _user_id: string; _role: Database["public"]["Enums"]["app_role"]; _verification_type: Database["public"]["Enums"]["verification_type"]; _status: Database["public"]["Enums"]["verification_status"]; _rejection_reason?: string | null }; Returns: undefined; };
       has_role: {
+        Args: {
+          _user_id: string;
+          _role: Database["public"]["Enums"]["app_role"];
+        };
+        Returns: boolean;
+      };
+      has_active_role: {
         Args: {
           _user_id: string;
           _role: Database["public"]["Enums"]["app_role"];

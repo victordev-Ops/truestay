@@ -62,8 +62,8 @@ export function SiteFooter() {
 
           <div className="footer-column" id="help">
             <h2>Help &amp; support</h2>
-            <Link href="/account#messages">Messages</Link>
-            <Link href="/account#bookings">Bookings &amp; inspections</Link>
+            <Link href="/account">Account settings</Link>
+            <Link href="/properties">Search properties</Link>
             <Link href="/bills">Rent &amp; bill payments</Link>
             <Link href="/list-property">List your property</Link>
           </div>

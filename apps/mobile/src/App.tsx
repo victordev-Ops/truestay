@@ -13,7 +13,6 @@ import {
   isAuthSessionMissingError,
   listPublishedProperties,
   parseAuthCallbackUrl,
-  requestEmailChange,
   requestPasswordReset,
   signInWithEmail,
   signInWithGoogle,
@@ -35,6 +34,7 @@ import {
   buildMobileAuthRedirect,
   MOBILE_SIGNUP_CONFIRMATION_MESSAGE,
 } from "./auth-copy";
+import { AccountSettings } from "./AccountSettings";
 
 type View = "home" | "login" | "signup" | "forgot" | "reset" | "onboarding" | "account";
 type Feed = "loading" | "ready" | "empty" | "error" | "missing-config";
@@ -124,6 +124,7 @@ export default function App() {
     url && key ? "loading-session" : "missing-config",
   );
   const [user, setUser] = useState<User | null>(null);
+  const [profile, setProfile] = useState<ProfileSummary | null>(null);
   const [accountRole, setAccountRole] = useState<UserRole | null>(null);
   const [name, setName] = useState("");
   const [email, setEmail] = useState("");
@@ -138,13 +139,6 @@ export default function App() {
   const [properties, setProperties] = useState<PublicProperty[]>([]);
   const [feed, setFeed] = useState<Feed>("loading");
   const [search, setSearch] = useState("");
-  const [newPassword, setNewPassword] = useState("");
-  const [confirmNewPassword, setConfirmNewPassword] = useState("");
-  const [newEmail, setNewEmail] = useState("");
-  const [pendingEmail, setPendingEmail] = useState<string | null>(null);
-  const [accountNotice, setAccountNotice] = useState<Notice>(null);
-  const [updatingPassword, setUpdatingPassword] = useState(false);
-  const [updatingEmail, setUpdatingEmail] = useState(false);
   const [retryKey, setRetryKey] = useState(0);
 
   const selected = ONBOARDING_OPTIONS.find((option) => option.id === selectedId) ?? null;
@@ -163,16 +157,30 @@ export default function App() {
     }
   }
 
+  function applyProfile(nextProfile: ProfileSummary) {
+    setProfile(nextProfile);
+    setAccountRole(nextProfile.active_role ?? nextProfile.primary_role ?? null);
+    if (nextProfile.full_name) setName(nextProfile.full_name);
+  }
+
   async function loadProfile(userId: string): Promise<ProfileSummary> {
     if (!client) {
       throw new Error("Account services are not configured.");
     }
 
     setAuthStatus("loading-profile");
-    const profile = await getOrRecoverProfileSummary(client, userId);
-    setAccountRole(profile.primary_role ?? null);
-    if (profile.full_name) setName(profile.full_name);
-    return profile;
+    const profileResult = await getOrRecoverProfileSummary(client, userId);
+    applyProfile(profileResult);
+    return profileResult;
+  }
+
+  async function refreshProfile(): Promise<ProfileSummary> {
+    if (!client || !user) {
+      throw new Error("Account services are not available right now.");
+    }
+    const nextProfile = await getOrRecoverProfileSummary(client, user.id);
+    applyProfile(nextProfile);
+    return nextProfile;
   }
 
   async function afterAuthenticated(userId: string, userEmail?: string | null) {
@@ -240,8 +248,8 @@ export default function App() {
       }
 
       if (event === "SIGNED_OUT") {
+        setProfile(null);
         setAccountRole(null);
-        setPendingEmail(null);
         setAuthStatus("unauthenticated");
         setView("home");
       }
@@ -499,6 +507,7 @@ export default function App() {
         try {
           await signOutCurrentUser(client);
           setUser(null);
+          setProfile(null);
           setAccountRole(null);
           setAuthStatus("unauthenticated");
           setNotice({ kind: "success", text: "Password updated. Sign in with your new password." });
@@ -512,7 +521,6 @@ export default function App() {
             ),
           };
           setNotice(errorNotice);
-          setAccountNotice(errorNotice);
           setView("account");
         }
       }
@@ -552,7 +560,7 @@ export default function App() {
         setAuthStatus("ready");
         setNotice({
           kind: "error",
-          text: `Your account already has the ${roleDisplayName(result.currentRole)} primary role. Each account has one primary role; request an additional role from your account instead.`,
+          text: `Your account already has the ${roleDisplayName(result.currentRole)} primary role. Each account has one primary role; request an additional role from Account → Switch Role instead.`,
         });
         setConfirming(false);
         return;
@@ -571,6 +579,15 @@ export default function App() {
       }
 
       setAccountRole(result.role);
+      setProfile((current) =>
+        current
+          ? {
+              ...current,
+              primary_role: current.primary_role ?? result.role,
+              active_role: result.role,
+            }
+          : current,
+      );
       setAuthStatus("ready");
       setConfirming(false);
       setView("home");
@@ -585,12 +602,14 @@ export default function App() {
     }
   }
 
-  async function logout() {
+  async function logout(options: { rethrow?: boolean } = {}) {
     if (!client) {
+      const missingConfig = new Error("Account services are not configured.");
       setNotice({
         kind: "error",
         text: "We couldn’t sign you out right now. Check your connection and try again.",
       });
+      if (options.rethrow) throw missingConfig;
       return;
     }
 
@@ -600,8 +619,8 @@ export default function App() {
       await signOutCurrentUser(client);
       // Local state is cleared only after Supabase confirms sign-out.
       setUser(null);
+      setProfile(null);
       setAccountRole(null);
-      setPendingEmail(null);
       setAuthStatus("unauthenticated");
       setView("home");
       setFeed("loading");
@@ -615,81 +634,25 @@ export default function App() {
         ),
       };
       setNotice(errorNotice);
-      if (view === "account") setAccountNotice(errorNotice);
+      if (options.rethrow) throw error;
     } finally {
       setSigningOut(false);
     }
   }
 
-  async function changePassword(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    setAccountNotice(null);
-
-    if (!client) {
-      setAccountNotice({ kind: "error", text: "Account updates are not available right now." });
-      return;
-    }
-    if (newPassword.length < 8) {
-      setAccountNotice({ kind: "error", text: "Use a password with at least 8 characters." });
-      return;
-    }
-    if (newPassword !== confirmNewPassword) {
-      setAccountNotice({ kind: "error", text: "The new passwords do not match." });
-      return;
-    }
-
-    setUpdatingPassword(true);
-    try {
-      await updatePassword(client, newPassword);
-      setNewPassword("");
-      setConfirmNewPassword("");
-      setAccountNotice({
-        kind: "success",
-        text: "Your password was updated. Use the new password the next time you sign in.",
-      });
-    } catch (error) {
-      setAccountNotice({ kind: "error", text: describeAuthError(error) });
-    } finally {
-      setUpdatingPassword(false);
-    }
-  }
-
-  async function changeEmail(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    setAccountNotice(null);
-
-    if (!client) {
-      setAccountNotice({ kind: "error", text: "Account updates are not available right now." });
-      return;
-    }
-
-    const trimmed = newEmail.trim();
-    if (!trimmed || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(trimmed)) {
-      setAccountNotice({ kind: "error", text: "Enter a valid email address." });
-      return;
-    }
-
-    setUpdatingEmail(true);
-    try {
-      const result = await requestEmailChange(client, trimmed);
-      setPendingEmail(result.pendingEmail);
-      setNewEmail("");
-      const { data } = await client.auth.getUser();
-      if (data.user) {
-        setEmail(data.user.email ?? "");
-        setUser((current) =>
-          current ? { ...current, email: data.user.email ?? current.email } : current,
-        );
-      }
-      setAccountNotice({
-        kind: "success",
-        text: `We sent a confirmation link to ${result.pendingEmail}. Your email address will change after you confirm the new address.`,
-      });
-    } catch (error) {
-      setAccountNotice({ kind: "error", text: describeAuthError(error) });
-    } finally {
-      setUpdatingEmail(false);
-    }
+  async function handleAccountDeleted() {
+    setUser(null);
+    setProfile(null);
+    setAccountRole(null);
+    setEmail("");
+    setAuthStatus("unauthenticated");
+    setView("home");
+    setFeed("loading");
+    setProperties([]);
+    setNotice({
+      kind: "success",
+      text: "Your TrueStay account has been deleted. You have been signed out.",
+    });
   }
 
   function openAuth(next: "login" | "signup" | "forgot") {
@@ -798,7 +761,7 @@ export default function App() {
               <h1>How will you use TrueStay?</h1>
               <p className="mobile-auth-description">
                 Choose your primary role. You can change it before submitting and request
-                additional roles later.
+                additional roles later from Account → Switch Role.
               </p>
 
               <div className="mobile-role-list">
@@ -1033,110 +996,34 @@ export default function App() {
   }
 
   if (view === "account") {
+    if (!client || !user || !profile) {
+      return (
+        <main className="mobile-auth">
+          <section className="mobile-auth-card">
+            <button type="button" className="mobile-brand-button" onClick={() => setView("home")}>
+              TrueStay
+            </button>
+            <p className="mobile-auth-description">Loading your account…</p>
+            <button type="button" className="mobile-auth-back" onClick={() => setView("home")}>
+              ← Back to TrueStay
+            </button>
+          </section>
+        </main>
+      );
+    }
+
     return (
-      <main className="mobile-auth">
-        <section className="mobile-auth-card mobile-account-card">
-          <button type="button" className="mobile-brand-button" onClick={() => setView("home")}>
-            TrueStay
-          </button>
-          <p className="mobile-auth-eyebrow">YOUR ACCOUNT</p>
-          <h1>Account settings</h1>
-          <p className="mobile-auth-description">
-            Manage your sign-in email and password. Your primary role is{" "}
-            {roleDisplayName(accountRole)}.
-          </p>
-
-          <div className="mobile-onboarding-summary">
-            <span>Email address</span>
-            <strong>{email || user?.email || "Not available"}</strong>
-            {name && (
-              <>
-                <span>Name</span>
-                <strong>{name}</strong>
-              </>
-            )}
-            {pendingEmail && (
-              <>
-                <span>Pending email confirmation</span>
-                <strong>{pendingEmail}</strong>
-              </>
-            )}
-          </div>
-
-          {accountNotice && (
-            <p
-              className={`mobile-auth-alert mobile-auth-${accountNotice.kind === "error" ? "error" : "success"}`}
-              role={accountNotice.kind === "error" ? "alert" : "status"}
-            >
-              {accountNotice.text}
-            </p>
-          )}
-
-          {pendingEmail && (
-            <p className="mobile-auth-description">
-              Check {pendingEmail} for the confirmation link. Your email address changes after the
-              link is confirmed.
-            </p>
-          )}
-
-          <form className="mobile-auth-form" onSubmit={changePassword}>
-            <label>
-              New password
-              <input
-                type="password"
-                autoComplete="new-password"
-                minLength={8}
-                value={newPassword}
-                onChange={(event) => setNewPassword(event.target.value)}
-                required
-              />
-            </label>
-            <label>
-              Confirm new password
-              <input
-                type="password"
-                autoComplete="new-password"
-                minLength={8}
-                value={confirmNewPassword}
-                onChange={(event) => setConfirmNewPassword(event.target.value)}
-                required
-              />
-            </label>
-            <button className="mobile-auth-submit" disabled={updatingPassword}>
-              {updatingPassword ? "Updating…" : "Change password"}
-            </button>
-          </form>
-
-          <form className="mobile-auth-form" onSubmit={changeEmail}>
-            <label>
-              New email address
-              <input
-                type="email"
-                autoComplete="email"
-                value={newEmail}
-                onChange={(event) => setNewEmail(event.target.value)}
-                placeholder={email || user?.email || undefined}
-                required
-              />
-            </label>
-            <button className="mobile-auth-submit" disabled={updatingEmail}>
-              {updatingEmail ? "Sending…" : "Change email"}
-            </button>
-          </form>
-
-          <button
-            type="button"
-            className="mobile-auth-secondary"
-            onClick={() => void logout()}
-            disabled={signingOut}
-          >
-            {signingOut ? "Signing out…" : "Sign out"}
-          </button>
-          <button type="button" className="mobile-auth-back" onClick={() => setView("home")}>
-            ← Back to TrueStay
-          </button>
-        </section>
-      </main>
+      <AccountSettings
+        client={client}
+        userId={user.id}
+        email={email || user.email || null}
+        profile={profile}
+        signingOut={signingOut}
+        onBackHome={() => setView("home")}
+        onSignOut={() => logout({ rethrow: true })}
+        onProfileRefresh={refreshProfile}
+        onAccountDeleted={handleAccountDeleted}
+      />
     );
   }
 
@@ -1191,11 +1078,8 @@ export default function App() {
             <button
               type="button"
               className="mobile-status"
-              title={user.email ?? undefined}
-              onClick={() => {
-                setAccountNotice(null);
-                setView("account");
-              }}
+              title={profile?.username ? `@${profile.username}` : undefined}
+              onClick={() => setView("account")}
             >
               {accountRole ? roleDisplayName(accountRole) : "Finish setup"}
             </button>

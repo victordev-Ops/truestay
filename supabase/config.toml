@@ -40,3 +40,7 @@ enable_anonymous_sign_ins = false
 [storage]
 enabled = true
 file_size_limit = "10MiB"
+
+[functions.delete-account]
+enabled = true
+verify_jwt = true

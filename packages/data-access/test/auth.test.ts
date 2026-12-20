@@ -80,6 +80,7 @@ function authClient(auth: Record<string, unknown>) {
 const tenantProfile: ProfileSummary = {
   id: "user-1",
   full_name: "Ada",
+  username: null,
   primary_role: "tenant",
   active_role: "tenant",
   avatar_path: null,

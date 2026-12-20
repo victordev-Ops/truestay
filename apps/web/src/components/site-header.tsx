@@ -6,27 +6,29 @@ import { usePathname, useRouter } from "next/navigation";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { describeAuthError, signOutCurrentUser } from "@truestay/data-access";
 import { getSupabaseBrowserClient } from "@/lib/supabase-browser";
+import { PROFILE_UPDATED_EVENT } from "@/lib/auth";
 import {
   ArrowRightIcon,
   BellIcon,
   BuildingIcon,
-  CalendarIcon,
   ChartIcon,
-  ChatIcon,
   ChevronRightIcon,
   CloseIcon,
   HelpIcon,
   HomeIcon,
   InfoIcon,
   KeyIcon,
+  LockIcon,
   LogOutIcon,
   MenuIcon,
   PlusIcon,
   ReceiptIcon,
   SearchIcon,
+  ShieldIcon,
   StarIcon,
   UserIcon,
   UserPlusIcon,
+  UsersIcon,
   WalletIcon,
   WrenchIcon,
 } from "./icons";
@@ -92,7 +94,10 @@ export function SiteHeader() {
     let active = true;
     let loadedUserId: string | null = null;
 
-    async function applyUser(nextUser: { id: string; email?: string | null } | null) {
+    async function applyUser(
+      nextUser: { id: string; email?: string | null } | null,
+      force = false,
+    ) {
       if (!active) return;
 
       if (!nextUser) {
@@ -103,8 +108,8 @@ export function SiteHeader() {
       }
 
       // Token refreshes fire regularly. Only re-read the profile when the
-      // signed-in identity actually changes.
-      if (loadedUserId === nextUser.id) {
+      // signed-in identity changes or a profile update event was emitted.
+      if (!force && loadedUserId === nextUser.id) {
         setAuthReady(true);
         return;
       }
@@ -113,17 +118,22 @@ export function SiteHeader() {
 
       const { data } = await client
         .from("profiles")
-        .select("full_name, primary_role")
+        .select("full_name, username, primary_role, active_role")
         .eq("id", nextUser.id)
         .maybeSingle();
 
       if (!active) return;
 
+      const username =
+        typeof data?.username === "string" && data.username.length > 0
+          ? `@${data.username}`
+          : null;
+
       setUser({
         id: nextUser.id,
         email: nextUser.email ?? null,
-        name: data?.full_name?.trim() || nextUser.email?.split("@")[0] || "TrueStay member",
-        role: data?.primary_role ?? null,
+        name: data?.full_name?.trim() || username || "TrueStay member",
+        role: data?.active_role ?? data?.primary_role ?? null,
       });
       setAuthReady(true);
     }
@@ -140,8 +150,19 @@ export function SiteHeader() {
       }, 0);
     });
 
+    function handleProfileUpdated() {
+      window.setTimeout(() => {
+        void client.auth.getUser().then(({ data: userData }) => {
+          void applyUser(userData.user ?? null, true);
+        });
+      }, 0);
+    }
+
+    window.addEventListener(PROFILE_UPDATED_EVENT, handleProfileUpdated);
+
     return () => {
       active = false;
+      window.removeEventListener(PROFILE_UPDATED_EVENT, handleProfileUpdated);
       data.subscription.unsubscribe();
     };
   }, []);
@@ -300,26 +321,40 @@ export function SiteHeader() {
 
   if (signedIn) {
     const accountItems: NavItem[] = [
-      { id: "messages", label: "Messages", href: "/account#messages", icon: <ChatIcon /> },
-      { id: "wallet", label: "Wallet & Payments", href: "/account#wallet", icon: <WalletIcon /> },
       {
-        id: "bookings",
-        label: "My Bookings / Inspections",
-        href: "/account#bookings",
-        icon: <CalendarIcon />,
+        id: "account-settings",
+        label: "Account settings",
+        href: "/account",
+        icon: <UserIcon />,
+      },
+      {
+        id: "switch-role",
+        label: "Switch Role",
+        href: "/account/roles",
+        icon: <UsersIcon />,
+      },
+      {
+        id: "security",
+        label: "Security and Access",
+        href: "/account/security",
+        icon: <LockIcon />,
+      },
+      {
+        id: "privacy",
+        label: "Privacy and Safety",
+        href: "/account/privacy",
+        icon: <ShieldIcon />,
       },
     ];
 
     if (canManageProperties) {
       accountItems.push({
-        id: "properties",
-        label: "My Properties",
-        href: "/account#properties",
-        icon: <BuildingIcon />,
+        id: "dashboard",
+        label: "Listing Dashboard",
+        href: "/dashboard",
+        icon: <ChartIcon />,
       });
     }
-
-    accountItems.push({ id: "reviews", label: "Reviews", href: "/account#reviews", icon: <StarIcon /> });
 
     navGroups.push({ label: "Your TrueStay", items: accountItems });
   } else {
@@ -342,7 +377,15 @@ export function SiteHeader() {
 
   let activeId = "home";
   if (pathname.startsWith("/account")) {
-    activeId = activeHash || "messages";
+    if (pathname === "/account/roles") {
+      activeId = "switch-role";
+    } else if (pathname === "/account/security") {
+      activeId = "security";
+    } else if (pathname === "/account/privacy") {
+      activeId = "privacy";
+    } else {
+      activeId = "account-settings";
+    }
   } else if (pathname.startsWith("/bills")) {
     activeId = "bills";
   } else if (pathname.startsWith("/services")) {
@@ -454,15 +497,15 @@ export function SiteHeader() {
           <div className="header-actions" aria-label="Account shortcuts">
             <Link
               className="icon-button"
-              href="/account#wallet"
-              aria-label="Wallet and payments"
+              href="/bills"
+              aria-label="Bills and payments"
             >
               <WalletIcon width={21} height={21} />
             </Link>
             <Link
               className="icon-button"
               href="/account"
-              aria-label="Notifications and account updates"
+              aria-label="Account settings"
             >
               <BellIcon width={21} height={21} />
             </Link>
