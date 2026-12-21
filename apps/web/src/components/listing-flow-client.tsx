@@ -50,6 +50,7 @@ import {
   isPositiveNaira,
   isStepValid,
   listingImageValidationError,
+  normalizeListingImageFile,
   listingDescription,
   listingTitle,
   propertyTypeForDraft,
@@ -71,6 +72,8 @@ type MediaItem = {
   status: "ready" | "uploading" | "uploaded" | "error";
   storagePath?: string;
   error?: string;
+  fallbackAttempted?: boolean;
+  previewError?: string;
 };
 
 type CategoryIcon = typeof HomeIcon;
@@ -94,6 +97,7 @@ export function ListingFlowClient() {
   const [error, setError] = useState("");
   const [showErrors, setShowErrors] = useState(false);
   const [submitted, setSubmitted] = useState(false);
+  const [savedAsDraft, setSavedAsDraft] = useState(false);
   const [publishing, setPublishing] = useState(false);
   const [publishedSlug, setPublishedSlug] = useState("");
   const [media, setMedia] = useState<(MediaItem | null)[]>(() =>
@@ -199,7 +203,7 @@ export function ListingFlowClient() {
 
     setError("");
     setShowErrors(false);
-    setStep((current) => (current < 4 ? ((current + 1) as ListingStep) : current));
+    setStep((current) => (current < 5 ? ((current + 1) as ListingStep) : current));
   }
 
   function goBack() {
@@ -208,7 +212,7 @@ export function ListingFlowClient() {
     setStep((current) => (current > 1 ? ((current - 1) as ListingStep) : current));
   }
 
-  async function handlePublish() {
+  async function handleSaveListing(publish: boolean) {
     if (publishingRef.current) return;
 
     for (const candidate of [1, 2, 3] as const) {
@@ -220,20 +224,25 @@ export function ListingFlowClient() {
       }
     }
 
-    if (mediaCount === 0) {
+    if (publish && mediaCount === 0) {
       setStep(4);
-      setError("Add at least one property photo to publish your listing.");
+      setError("Add at least one property photo before publishing. You can still save a draft without photos.");
+      return;
+    }
+    if (media.some((item) => item?.previewError)) {
+      setStep(4);
+      setError("Replace or remove any photo that cannot be previewed on this device before saving.");
       return;
     }
 
     if (roleState !== "allowed") {
-      setError("Sign in as an Agent or Landlord to publish this property.");
+      setError("Sign in with an active Agent or Landlord role to save this property.");
       return;
     }
 
     const client = getSupabaseBrowserClient();
     if (!client) {
-      setError("Property publishing is unavailable because Supabase is not configured.");
+      setError("Property saving is unavailable because Supabase is not configured.");
       return;
     }
 
@@ -243,7 +252,7 @@ export function ListingFlowClient() {
       !Number.isSafeInteger(priceMinor) ||
       (maintenanceMinor !== null && !Number.isSafeInteger(maintenanceMinor))
     ) {
-      setError("The amount is too large to publish. Enter a smaller whole-Naira amount.");
+      setError("The amount is too large to save. Enter a smaller whole-Naira amount.");
       return;
     }
 
@@ -277,6 +286,7 @@ export function ListingFlowClient() {
         exactAddress: draft.exactAddress,
         amenitySlugs: draft.amenities,
         photos: media.flatMap((item) => (item ? [item.file] : [])),
+        publish,
         onPhotoUploadStateChange: (photoIndex, status, details) => {
           const slotIndex = photoSlotIndexes[photoIndex];
           if (slotIndex === undefined) return;
@@ -295,12 +305,13 @@ export function ListingFlowClient() {
         },
       });
       setPublishedSlug(result.slug);
+      setSavedAsDraft(!publish);
       setSubmitted(true);
     } catch (publishError) {
       setError(
         publishError instanceof Error
           ? publishError.message
-          : "We couldn't publish your property. Please try again.",
+          : `We couldn't ${publish ? "publish" : "save"} your property. Please try again.`,
       );
     } finally {
       publishingRef.current = false;
@@ -308,7 +319,42 @@ export function ListingFlowClient() {
     }
   }
 
-  function handleFileChange(index: number, event: ChangeEvent<HTMLInputElement>) {
+  function handlePreviewError(index: number, item: MediaItem) {
+    if (item.fallbackAttempted) {
+      setMedia((current) =>
+        current.map((currentItem, itemIndex) =>
+          itemIndex === index && currentItem?.file === item.file
+            ? { ...currentItem, previewError: "This image could not be displayed on this device. Replace it with a JPG, PNG or WebP image." }
+            : currentItem,
+        ),
+      );
+      return;
+    }
+
+    const reader = new FileReader();
+    reader.onload = () => {
+      if (typeof reader.result !== "string") return;
+      setMedia((current) =>
+        current.map((currentItem, itemIndex) =>
+          itemIndex === index && currentItem?.file === item.file
+            ? { ...currentItem, url: reader.result as string, fallbackAttempted: true }
+            : currentItem,
+        ),
+      );
+    };
+    reader.onerror = () => {
+      setMedia((current) =>
+        current.map((currentItem, itemIndex) =>
+          itemIndex === index && currentItem?.file === item.file
+            ? { ...currentItem, previewError: "This image could not be previewed. Replace it or remove it before saving." }
+            : currentItem,
+        ),
+      );
+    };
+    reader.readAsDataURL(item.file);
+  }
+
+  async function handleFileChange(index: number, event: ChangeEvent<HTMLInputElement>) {
     const input = event.currentTarget;
     const file = input.files?.item(0) ?? null;
     // Reset so choosing the same file again still triggers a change event.
@@ -325,25 +371,46 @@ export function ListingFlowClient() {
       return;
     }
 
+    const normalizedFile = normalizeListingImageFile(file);
     let nextUrl: string;
+    let usedDataUrlFallback = false;
     try {
-      nextUrl = URL.createObjectURL(file);
+      nextUrl = URL.createObjectURL(normalizedFile);
     } catch {
-      setMediaSlotErrors((current) =>
-        current.map((message, itemIndex) =>
-          itemIndex === index
-            ? "This image couldn't be previewed. Choose another image and try again."
-            : message,
-        ),
-      );
-      return;
+      try {
+        nextUrl = await new Promise<string>((resolve, reject) => {
+          const reader = new FileReader();
+          reader.onload = () =>
+            typeof reader.result === "string"
+              ? resolve(reader.result)
+              : reject(new Error("The image preview could not be read."));
+          reader.onerror = () => reject(new Error("The image preview could not be read."));
+          reader.readAsDataURL(normalizedFile);
+        });
+        usedDataUrlFallback = true;
+      } catch {
+        setMediaSlotErrors((current) =>
+          current.map((message, itemIndex) =>
+            itemIndex === index
+              ? "This image couldn't be previewed. Choose another image and try again."
+              : message,
+          ),
+        );
+        return;
+      }
     }
 
-    createdUrls.current.add(nextUrl);
+    if (!usedDataUrlFallback && nextUrl.startsWith("blob:")) createdUrls.current.add(nextUrl);
     setMedia((current) =>
       current.map((item, itemIndex) =>
         itemIndex === index
-          ? { name: file.name, url: nextUrl, file, status: "ready" }
+          ? {
+              name: normalizedFile.name,
+              url: nextUrl,
+              file: normalizedFile,
+              status: "ready",
+              fallbackAttempted: usedDataUrlFallback,
+            }
           : item,
       ),
     );
@@ -370,9 +437,13 @@ export function ListingFlowClient() {
               <ArrowRightIcon width={15} height={15} />
               Back to dashboard
             </Link>
-            <p className="eyebrow">LISTING PUBLISHED</p>
-            <h1>Your property is live on TrueStay.</h1>
-            <p>Your photos and property details are now available in property search.</p>
+            <p className="eyebrow">{savedAsDraft ? "DRAFT SAVED" : "LISTING PUBLISHED"}</p>
+            <h1>{savedAsDraft ? "Your property draft is saved." : "Your property is live on TrueStay."}</h1>
+            <p>
+              {savedAsDraft
+                ? "This draft is saved to your account and is not visible in public property search."
+                : "Your photos and property details are now available in property search."}
+            </p>
           </div>
         </section>
 
@@ -381,11 +452,12 @@ export function ListingFlowClient() {
             <span className="lf-success-icon" aria-hidden="true">
               <CheckShieldIcon width={30} height={30} />
             </span>
-            <p className="eyebrow">PUBLISHED WITHOUT A REVIEW DELAY</p>
+            <p className="eyebrow">{savedAsDraft ? "PRIVATE DRAFT" : "PUBLISHED WITHOUT A REVIEW DELAY"}</p>
             <h2>{listingTitle(draft)}</h2>
             <p>
-              Your listing is publicly available now. Property authorization is shown as unverified
-              until it is reviewed; publishing does not verify ownership or identity.
+              {savedAsDraft
+                ? "This property remains in draft status and is only available to your account."
+                : "Your listing is publicly available now. Property authorization is shown as unverified until it is reviewed; publishing does not verify ownership or identity."}
             </p>
 
             <div className="lf-summary lf-summary-wide">
@@ -446,10 +518,12 @@ export function ListingFlowClient() {
             </div>
 
             <div className="lf-success-actions">
-              <Link className="btn btn-primary" href={`/properties/${publishedSlug}`}>
-                View live listing
-                <ArrowRightIcon width={16} height={16} />
-              </Link>
+              {!savedAsDraft && (
+                <Link className="btn btn-secondary" href={`/properties/${publishedSlug}`}>
+                  View live listing
+                  <ArrowRightIcon width={16} height={16} />
+                </Link>
+              )}
               <Link className="btn btn-primary" href="/dashboard">
                 Back to dashboard
                 <ArrowRightIcon width={16} height={16} />
@@ -480,7 +554,7 @@ export function ListingFlowClient() {
             Back to dashboard
           </Link>
           <p className="eyebrow">POST YOUR PROPERTY · FREE</p>
-          <h1>List your property in four quick steps.</h1>
+          <h1>List your property in five quick steps.</h1>
           <p>Choose the details that help renters and buyers find your property.</p>
         </div>
       </section>
@@ -490,7 +564,7 @@ export function ListingFlowClient() {
           <div className="ws-banner ws-banner-warn" role="status">
             <div>
               <strong>
-                You are currently acting as {roleDisplayName(activeRole)}.
+                Your active role is {roleDisplayName(activeRole)}.
               </strong>{" "}
               Listing creation requires the Agent or Landlord active role (enforced by backend
               row-level security).{" "}
@@ -534,7 +608,7 @@ export function ListingFlowClient() {
 
           <div className="lf-step-body">
             <div className="lf-step-head">
-              <p className="eyebrow">STEP {step} OF 4</p>
+              <p className="eyebrow">STEP {step} OF 5</p>
               <h2 id="lf-step-title">{currentStep.title}</h2>
               <p>{currentStep.description}</p>
             </div>
@@ -896,65 +970,20 @@ export function ListingFlowClient() {
                   ))}
                 </div>
                 <p className="lf-field-note">
-                  Choose only the services and features available at this property. Listings go
-                  live immediately and are clearly marked unverified until authorization is checked.
+                  Choose only the services and features available at this property. Identity
+                  verification and property authorization are reviewed separately.
                 </p>
               </>
             )}
 
             {step === 4 && (
               <>
-                <div className="lf-summary">
-                  <div>
-                    <span>City</span>
-                    <strong>{resolveCityName(draft)}</strong>
-                  </div>
-                  <div>
-                    <span>Property</span>
-                    <strong>
-                      {categoryLabel(draft.propertyCategory)} · {homeTypeLabel(draft.homeType)} ·{" "}
-                      {adTypeLabel(draft.adType)}
-                    </strong>
-                  </div>
-                  <div>
-                    <span>{purposeForDraft(draft) === "rent" ? "Price / rent" : "Sale price"}</span>
-                    <strong>{formatNaira(draft.expectedRent)}</strong>
-                  </div>
-                  <div>
-                    <span>Bedrooms · bathrooms · toilets</span>
-                    <strong>
-                      {bhkLabel(draft.bhk)} · {draft.bathrooms || "—"} · {draft.toilets || "—"}
-                    </strong>
-                  </div>
-                  <div>
-                    <span>Owner / ownership party</span>
-                    <strong>{draft.ownerName.trim() || "Property owner"}</strong>
-                  </div>
-                  <div>
-                    <span>Authorization</span>
-                    <strong>Not yet verified</strong>
-                  </div>
-                  <div>
-                    <span>Utilities &amp; amenities</span>
-                    <strong>
-                      {draft.amenities.length
-                        ? draft.amenities.map(amenityLabel).join(", ")
-                        : "Not specified"}
-                    </strong>
-                  </div>
-                </div>
-
                 <div className="lf-media-head">
                   <div>
                     <h3>Property photos</h3>
-                    <p>
-                      Add at least one photo. Click a card to upload or replace it. Videos will be
-                      available when video hosting is approved.
-                    </p>
+                    <p>Choose up to six JPG, PNG or WebP photos. You will review them before publishing.</p>
                   </div>
-                  <span className="lf-media-count">
-                    {mediaCount}/{MEDIA_SLOT_COUNT} added
-                  </span>
+                  <span className="lf-media-count">{mediaCount}/{MEDIA_SLOT_COUNT} added</span>
                 </div>
 
                 <div className="lf-media-grid">
@@ -974,22 +1003,24 @@ export function ListingFlowClient() {
                               aria-label={`Replace ${label.toLowerCase()}: ${item.name}`}
                             >
                               {/* eslint-disable-next-line @next/next/no-img-element */}
-                              <img src={item.url} alt={`${label} preview: ${item.name}`} />
+                              <img
+                                src={item.url}
+                                alt={`${label} preview: ${item.name}`}
+                                onError={() => handlePreviewError(index, item)}
+                              />
                               <span className="lf-media-replace" aria-hidden="true">
                                 <ImageIcon width={14} height={14} />
                                 Replace
                               </span>
                               <input
                                 type="file"
-                                accept="image/jpeg,image/png,image/webp"
+                                accept="image/*"
                                 className="lf-file-input"
                                 disabled={publishing}
                                 onChange={(event) => handleFileChange(index, event)}
                               />
                             </label>
-                            {index === 0 && (
-                              <span className="lf-media-cover">Cover</span>
-                            )}
+                            {index === 0 && <span className="lf-media-cover">Cover</span>}
                             <span
                               className={`lf-media-status ${item.status}`}
                               role={item.status === "error" ? "alert" : "status"}
@@ -1010,13 +1041,10 @@ export function ListingFlowClient() {
                             </button>
                           </>
                         ) : (
-                          <label
-                            className="lf-media-empty"
-                            aria-label={`Upload ${label.toLowerCase()}`}
-                          >
+                          <label className="lf-media-empty" aria-label={`Upload ${label.toLowerCase()}`}>
                             <input
                               type="file"
-                              accept="image/jpeg,image/png,image/webp"
+                              accept="image/*"
                               className="lf-file-input"
                               disabled={publishing}
                               onChange={(event) => handleFileChange(index, event)}
@@ -1028,16 +1056,64 @@ export function ListingFlowClient() {
                             <span>Tap to upload</span>
                           </label>
                         )}
-
-                        {mediaSlotErrors[index] && (
+                        {(mediaSlotErrors[index] || item?.previewError) && (
                           <p className="lf-media-slot-error" role="alert">
-                            {mediaSlotErrors[index]}
+                            {mediaSlotErrors[index] || item?.previewError}
                           </p>
                         )}
                       </div>
                     );
                   })}
                 </div>
+              </>
+            )}
+
+            {step === 5 && (
+              <>
+                <div className="lf-summary">
+                  <div><span>City</span><strong>{resolveCityName(draft)}</strong></div>
+                  <div>
+                    <span>Property</span>
+                    <strong>{categoryLabel(draft.propertyCategory)} · {homeTypeLabel(draft.homeType)} · {adTypeLabel(draft.adType)}</strong>
+                  </div>
+                  <div>
+                    <span>{purposeForDraft(draft) === "rent" ? "Price / rent" : "Sale price"}</span>
+                    <strong>{formatNaira(draft.expectedRent)}</strong>
+                  </div>
+                  <div>
+                    <span>Bedrooms · bathrooms · toilets</span>
+                    <strong>{bhkLabel(draft.bhk)} · {draft.bathrooms || "—"} · {draft.toilets || "—"}</strong>
+                  </div>
+                  <div>
+                    <span>Owner / ownership party</span>
+                    <strong>{draft.ownerName.trim() || "Property owner"}</strong>
+                  </div>
+                  <div><span>Authorization</span><strong>Not yet verified</strong></div>
+                  <div>
+                    <span>Utilities &amp; amenities</span>
+                    <strong>{draft.amenities.length ? draft.amenities.map(amenityLabel).join(", ") : "Not specified"}</strong>
+                  </div>
+                  <div><span>Photos</span><strong>{mediaCount} added</strong></div>
+                </div>
+
+                <div className="lf-media-head">
+                  <div><h3>Photo review</h3><p>Check each image before publishing. Go back to replace or remove photos.</p></div>
+                  <span className="lf-media-count">{mediaCount}/{MEDIA_SLOT_COUNT} added</span>
+                </div>
+                {mediaCount > 0 ? (
+                  <div className="lf-media-grid lf-review-media-grid">
+                    {media.map((item, index) => item ? (
+                      <div className="lf-media-card has-image" key={index}>
+                        {/* eslint-disable-next-line @next/next/no-img-element */}
+                        <img className="lf-review-photo" src={item.url} alt={`Property photo ${index + 1}: ${item.name}`} onError={() => handlePreviewError(index, item)} />
+                        {index === 0 && <span className="lf-media-cover">Cover</span>}
+                        {item.previewError && <p className="lf-media-slot-error" role="alert">{item.previewError}</p>}
+                      </div>
+                    ) : null)}
+                  </div>
+                ) : (
+                  <p className="lf-field-note">No photos added. You can save this as a draft, but you must add at least one photo before publishing.</p>
+                )}
               </>
             )}
 
@@ -1074,21 +1150,31 @@ export function ListingFlowClient() {
                 <span aria-hidden="true" />
               )}
 
-              {step < 4 ? (
+              {step < 5 ? (
                 <button type="button" className="btn btn-primary" onClick={goNext} disabled={publishing}>
-                  Continue
+                  {step === 4 ? "Review listing" : "Continue"}
                   <ArrowRightIcon width={16} height={16} />
                 </button>
               ) : (
-                <button
-                  type="button"
-                  className="btn btn-primary"
-                  onClick={handlePublish}
-                  disabled={publishing || roleState !== "allowed"}
-                >
-                  {publishing ? "Publishing…" : "Publish now"}
-                  {!publishing && <CheckIcon width={16} height={16} />}
-                </button>
+                <div className="lf-review-actions">
+                  <button
+                    type="button"
+                    className="btn btn-secondary"
+                    onClick={() => void handleSaveListing(false)}
+                    disabled={publishing || roleState !== "allowed"}
+                  >
+                    {publishing ? "Saving…" : "Save as draft"}
+                  </button>
+                  <button
+                    type="button"
+                    className="btn btn-primary"
+                    onClick={() => void handleSaveListing(true)}
+                    disabled={publishing || roleState !== "allowed"}
+                  >
+                    {publishing ? "Publishing…" : "Publish now"}
+                    {!publishing && <CheckIcon width={16} height={16} />}
+                  </button>
+                </div>
               )}
             </div>
           </div>
@@ -1096,8 +1182,8 @@ export function ListingFlowClient() {
 
         <p className="lf-footnote">
           <CheckShieldIcon width={16} height={16} />
-          Exact addresses stay private. Properties are published immediately; authorization and
-          identity verification remain separate and may be completed later.
+          Exact addresses stay private. Drafts remain private; published listings are not automatically
+          verified. Identity checks and property authorization remain separate.
         </p>
       </section>
 

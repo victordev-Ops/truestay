@@ -21,7 +21,6 @@ import { SiteHeader } from "@/components/site-header";
 import {
   ArrowRightIcon,
   KeyIcon,
-  MapPinIcon,
   PhoneIcon,
   TvIcon,
   WifiIcon,
@@ -31,11 +30,14 @@ import {
   type PropertySearchMode,
 } from "@/components/property-search";
 import { getSupabaseBrowserClient } from "@/lib/supabase-browser";
+import {
+  readSavedPropertyIds,
+  recordRecentPropertySearch,
+  writeSavedPropertyIds,
+} from "@/lib/property-discovery";
 import { SERVICE_CATEGORIES } from "@/lib/service-catalog";
 
 type FeedState = "loading" | "ready" | "empty" | "error" | "missing-config";
-
-const SAVED_PROPERTIES_KEY = "truestay.home.saved-properties";
 
 const HOME_BILL_SERVICES = [
   {
@@ -99,16 +101,7 @@ export default function Home() {
   }, []);
 
   useEffect(() => {
-    try {
-      const raw = window.localStorage.getItem(SAVED_PROPERTIES_KEY);
-      if (!raw) return;
-      const parsed: unknown = JSON.parse(raw);
-      if (Array.isArray(parsed)) {
-        setSavedIds(parsed.filter((value): value is string => typeof value === "string"));
-      }
-    } catch {
-      // Saved properties are a convenience; ignore unavailable storage.
-    }
+    setSavedIds(readSavedPropertyIds());
   }, []);
 
   useEffect(() => {
@@ -155,17 +148,6 @@ export default function Home() {
       active = false;
     };
   }, []);
-
-  const cities = useMemo(() => {
-    const seen = new Set<string>();
-
-    for (const property of properties) {
-      const city = property.city?.trim();
-      if (city) seen.add(city);
-    }
-
-    return Array.from(seen).slice(0, 8);
-  }, [properties]);
 
   const visibleProperties = useMemo(
     () =>
@@ -223,6 +205,13 @@ export default function Home() {
 
   function handleSearchSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
+    recordRecentPropertySearch({
+      query,
+      mode: searchMode,
+      propertyType,
+      bedrooms,
+      maxPrice,
+    });
     router.push(getPropertiesSearchHref());
   }
 
@@ -232,12 +221,7 @@ export default function Home() {
         ? current.filter((value) => value !== id)
         : [...current, id];
 
-      try {
-        window.localStorage.setItem(SAVED_PROPERTIES_KEY, JSON.stringify(next));
-      } catch {
-        // The page stays usable when storage is blocked.
-      }
-
+      writeSavedPropertyIds(next);
       return next;
     });
   }
@@ -336,24 +320,6 @@ export default function Home() {
             onSubmit={handleSearchSubmit}
             onQueryFocus={() => router.push(getPropertiesSearchHref(true), { scroll: false })}
           />
-
-          {cities.length > 0 && (
-            <div className="hp-city-row">
-              <span className="hp-city-label">By location</span>
-              <div className="hp-city-scroll">
-                {cities.map((city) => (
-                  <Link
-                    className="hp-city-chip"
-                    href={`/properties?q=${encodeURIComponent(city)}`}
-                    key={city}
-                  >
-                    <MapPinIcon width={13} height={13} />
-                    {city}
-                  </Link>
-                ))}
-              </div>
-            </div>
-          )}
 
           <div className="hp-feed-status" role="status" aria-live="polite">
             {feedState === "loading" && <p className="hp-feed-message">Loading properties…</p>}

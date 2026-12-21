@@ -146,6 +146,8 @@ export interface PublishPropertyListingInput {
   exactAddress: string;
   amenitySlugs: string[];
   photos: File[];
+  /** Keep the saved property private as a draft when false. Defaults to true. */
+  publish?: boolean;
   onPhotoUploadStateChange?: (
     index: number,
     state: "ready" | "uploading" | "uploaded" | "failed",
@@ -585,8 +587,10 @@ export async function publishPropertyListing(
   client: TrueStaySupabaseClient,
   input: PublishPropertyListingInput,
 ): Promise<{ id: string; slug: string }> {
-  if (input.photos.length < 1 || input.photos.length > 6) {
-    throw new Error("Add at least one photo and no more than six.");
+  if ((input.publish !== false && input.photos.length < 1) || input.photos.length > 6) {
+    throw new Error(input.publish === false
+      ? "Add no more than six photos."
+      : "Add at least one photo and no more than six.");
   }
   for (const [index, photo] of input.photos.entries()) {
     if (!["image/jpeg", "image/png", "image/webp"].includes(photo.type)) {
@@ -672,7 +676,7 @@ export async function publishPropertyListing(
         area: input.area,
         status: "draft",
       })
-      .select("id")
+      .select("id, slug")
       .single();
 
     if (propertyError) throw propertyError;
@@ -781,6 +785,11 @@ export async function publishPropertyListing(
       const { error: mediaError } = await client.from("property_media").insert(mediaRows);
       if (mediaError) throw mediaError;
       mediaRowsSaved = true;
+    }
+
+    if (input.publish === false) {
+      // The listing and its media remain private under the existing draft RLS rules.
+      return { id: property.id, slug: property.slug };
     }
 
     operation = "publish the property";

@@ -65,7 +65,7 @@ function createMockClient(options: MockOptions = {}) {
       insert(value: unknown) {
         events.push(`${table}.insert`);
         if (table === "ownership_parties") result = { data: { id: "party-id" }, error: null };
-        if (table === "properties") result = { data: { id: "property-id" }, error: null };
+        if (table === "properties") result = { data: { id: "property-id", slug: "property-slug" }, error: null };
         if (table === "property_media") {
           insertedMediaRows.push(...(value as Array<Record<string, unknown>>));
           if (options.failMediaInsert) {
@@ -179,6 +179,20 @@ test("publishing uploads every image before saving media paths and publishing", 
     mock.events.lastIndexOf("property-media.upload") <
       mock.events.indexOf("property_media.insert"),
   );
+});
+
+
+test("saving a draft without photos creates a private draft and does not publish it", async () => {
+  const input = listingInput([]);
+  input.publish = false;
+  const mock = createMockClient();
+
+  const result = await publishPropertyListing(mock.client, input);
+
+  assert.deepEqual(result, { id: "property-id", slug: "property-slug" });
+  assert.equal(mock.events.includes("properties.update"), false);
+  assert.equal(mock.events.includes("property_media.insert"), false);
+  assert.equal(mock.events.includes("property-media.upload"), false);
 });
 
 test("a Storage failure prevents media insertion and publishing without consuming local files", async () => {

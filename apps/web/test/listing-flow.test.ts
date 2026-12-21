@@ -12,6 +12,7 @@ import {
   createEmptyListingDraft,
   digitsOnly,
   listingImageValidationError,
+  listingImageMimeType,
   listingDescription,
   listingTitle,
   formatNaira,
@@ -33,6 +34,8 @@ test("media flow exposes a six-card upload grid", () => {
 test("listing photos accept supported formats up to 10 MB and reject other files", () => {
   assert.equal(listingImageValidationError({ type: "image/jpeg", size: 1 }), null);
   assert.equal(listingImageValidationError({ type: "image/png", size: 1 }), null);
+  assert.equal(listingImageValidationError({ type: "image/jpg", size: 1, name: "front.jpg" }), null);
+  assert.equal(listingImageMimeType({ type: "", name: "front.jpg" }), "image/jpeg");
   assert.equal(
     listingImageValidationError({ type: "image/webp", size: MAX_IMAGE_SIZE_BYTES }),
     null,
@@ -160,7 +163,9 @@ test("public listing text rejects contact details but allows ordinary Nigerian l
   assert.equal(hasPublicContactDetails("Lekki Phase 1"), false);
 });
 
-test("step 4 is always reachable once the listing essentials are complete", () => {
+test("photo and review steps are reachable once the listing essentials are complete", () => {
   const draft = createEmptyListingDraft();
   assert.equal(isStepValid(4, draft), true);
+  assert.equal(isStepValid(5, draft), true);
+  assert.equal(stepValidationMessage(5, draft), "");
 });

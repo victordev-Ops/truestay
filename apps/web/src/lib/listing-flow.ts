@@ -11,7 +11,7 @@ export type ListingCategory = "residential" | "commercial" | "land";
 
 export type ListingAdType = "rent" | "resale" | "pg" | "flatmates";
 
-export type ListingStep = 1 | 2 | 3 | 4;
+export type ListingStep = 1 | 2 | 3 | 4 | 5;
 
 export interface ListingDraft {
   city: string;
@@ -38,8 +38,32 @@ export const MAX_NAIRA_DIGITS = 12;
 export const MAX_IMAGE_SIZE_BYTES = 10 * 1024 * 1024;
 export const ACCEPTED_IMAGE_TYPES = ["image/jpeg", "image/png", "image/webp"] as const;
 
-export function listingImageValidationError(file: Pick<File, "type" | "size">): string | null {
-  if (!ACCEPTED_IMAGE_TYPES.some((type) => type === file.type)) {
+type ListingImageFileInfo = Pick<File, "type"> & Partial<Pick<File, "name">>;
+
+export function listingImageMimeType(file: ListingImageFileInfo): (typeof ACCEPTED_IMAGE_TYPES)[number] | null {
+  const declaredType = file.type.toLowerCase() === "image/jpg" ? "image/jpeg" : file.type.toLowerCase();
+  if (ACCEPTED_IMAGE_TYPES.some((type) => type === declaredType)) {
+    return declaredType as (typeof ACCEPTED_IMAGE_TYPES)[number];
+  }
+
+  // Some Android file providers return an empty MIME type. Use the extension
+  // only as a fallback, then validate the actual size and supported format.
+  if (declaredType && declaredType !== "application/octet-stream") return null;
+  const extension = (file.name ?? "").toLowerCase().split(".").pop();
+  if (extension === "jpg" || extension === "jpeg") return "image/jpeg";
+  if (extension === "png") return "image/png";
+  if (extension === "webp") return "image/webp";
+  return null;
+}
+
+export function normalizeListingImageFile(file: File): File {
+  const mimeType = listingImageMimeType(file);
+  if (!mimeType || file.type === mimeType) return file;
+  return new File([file], file.name, { type: mimeType, lastModified: file.lastModified });
+}
+
+export function listingImageValidationError(file: Pick<File, "type" | "size"> & Partial<Pick<File, "name">>): string | null {
+  if (!listingImageMimeType(file)) {
     return "Choose a JPG, PNG or WebP image.";
   }
 
@@ -73,7 +97,13 @@ export const LISTING_STEPS: readonly { id: ListingStep; label: string; title: st
     id: 4,
     label: "Photos",
     title: "Add photos of your property",
-    description: "Add at least one clear photo and publish immediately. Videos are not enabled yet.",
+    description: "Choose up to six clear photos. You can review everything before saving or publishing.",
+  },
+  {
+    id: 5,
+    label: "Review",
+    title: "Review your listing",
+    description: "Check the details and photos before you save this as a draft or publish it.",
   },
 ];
 
@@ -405,6 +435,7 @@ export function isStepValid(step: ListingStep, draft: ListingDraft): boolean {
         (draft.maintenance === "" || /^\d+$/.test(draft.maintenance))
       );
     case 4:
+    case 5:
       return true;
   }
 }
@@ -451,6 +482,7 @@ export function stepValidationMessage(step: ListingStep, draft: ListingDraft): s
       }
       return "Maintenance should be a whole number in Naira, or left blank.";
     case 4:
+    case 5:
       return "";
   }
 }

@@ -3,50 +3,45 @@
 import Link from "next/link";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import {
-  activateSelfServiceRole,
   describeAuthError,
-  describeRoleManagementError,
   getOrRecoverProfileSummary,
   isAuthSessionMissingError,
-  listGrantedRoles,
   listManagedPropertiesForUser,
   listOwnRoleVerifications,
+  listPublishedProperties,
+  listPublishedPropertyImages,
   type ManagedPropertyItem,
+  type PublicProperty,
   type OwnershipPartySummary,
   type ProfileSummary,
   type RepresentativeSummary,
   type RoleVerificationSummary,
 } from "@truestay/data-access";
 import {
-  getRoleCapabilities,
-  isSelfServiceRole,
   roleDisplayName,
   roleWorkspaceInfo,
-  type RoleCapability,
-  type SelfServiceRole,
   type UserRole,
   type VerificationStatus,
 } from "@truestay/types";
-import { notifyProfileUpdated } from "@/lib/auth";
 import { getSupabaseBrowserClient } from "@/lib/supabase-browser";
+import { HomePropertyCard } from "@/components/home-property-card";
+import {
+  describeRecentPropertySearch,
+  matchesRecentPropertySearch,
+  readRecentPropertySearches,
+  readSavedPropertyIds,
+  writeSavedPropertyIds,
+  type RecentPropertySearch,
+} from "@/lib/property-discovery";
 import { SiteFooter } from "@/components/site-footer";
 import { SiteHeader } from "@/components/site-header";
 import {
-  AlertIcon,
   ArrowRightIcon,
   BuildingIcon,
-  CalendarIcon,
-  CheckIcon,
   CheckShieldIcon,
-  HomeIcon,
   InfoIcon,
-  KeyIcon,
   MapPinIcon,
   PlusIcon,
-  ReceiptIcon,
-  ShieldIcon,
-  UsersIcon,
-  WrenchIcon,
 } from "@/components/icons";
 
 type PropertyTab = "all" | "published" | "draft" | "inactive";
@@ -87,48 +82,22 @@ function propertyStatusLabel(status: ManagedPropertyItem["status"]): string {
   return status.replaceAll("_", " ");
 }
 
-function CapabilityIcon({ id }: { id: RoleCapability["id"] }) {
-  switch (id) {
-    case "discover_properties":
-      return <HomeIcon width={18} height={18} />;
-    case "book_inspections":
-    case "manage_inspection_requests":
-      return <CalendarIcon width={18} height={18} />;
-    case "pay_bills":
-    case "manage_rent_and_payments":
-      return <ReceiptIcon width={18} height={18} />;
-    case "create_listing":
-      return <PlusIcon width={18} height={18} />;
-    case "manage_listings":
-    case "manage_owned_properties":
-      return <BuildingIcon width={18} height={18} />;
-    case "authorize_agents":
-    case "manage_tenants_and_leases":
-      return <UsersIcon width={18} height={18} />;
-    case "manage_artisan_services":
-    case "receive_service_requests":
-      return <WrenchIcon width={18} height={18} />;
-    case "admin_moderation":
-      return <ShieldIcon width={18} height={18} />;
-    default:
-      return <KeyIcon width={18} height={18} />;
-  }
-}
 
 export function DashboardClient() {
   const [loading, setLoading] = useState(true);
   const [signedOut, setSignedOut] = useState(false);
   const [error, setError] = useState("");
-  const [notice, setNotice] = useState<{ kind: "success" | "error"; text: string } | null>(null);
-  const [userId, setUserId] = useState<string | null>(null);
   const [profile, setProfile] = useState<ProfileSummary | null>(null);
-  const [grantedRoles, setGrantedRoles] = useState<UserRole[]>([]);
   const [verifications, setVerifications] = useState<RoleVerificationSummary[]>([]);
   const [properties, setProperties] = useState<ManagedPropertyItem[]>([]);
   const [ownershipParties, setOwnershipParties] = useState<OwnershipPartySummary[]>([]);
   const [representatives, setRepresentatives] = useState<RepresentativeSummary[]>([]);
   const [activeTab, setActiveTab] = useState<PropertyTab>("all");
-  const [switchingRole, setSwitchingRole] = useState<SelfServiceRole | null>(null);
+  const [savedPropertyIds, setSavedPropertyIds] = useState<string[]>([]);
+  const [recentSearches, setRecentSearches] = useState<RecentPropertySearch[]>([]);
+  const [discoveryProperties, setDiscoveryProperties] = useState<PublicProperty[]>([]);
+  const [discoveryImages, setDiscoveryImages] = useState<Record<string, string>>({});
+  const [discoveryError, setDiscoveryError] = useState("");
 
   const loadWorkspace = useCallback(async () => {
     const client = getSupabaseBrowserClient();
@@ -157,20 +126,16 @@ export function DashboardClient() {
       const authUser = userData.user;
       if (!authUser) {
         setSignedOut(true);
-        setUserId(null);
         setProfile(null);
         return;
       }
 
-      setUserId(authUser.id);
-      const [profileRow, roles, verificationRows] = await Promise.all([
+      const [profileRow, verificationRows] = await Promise.all([
         getOrRecoverProfileSummary(client, authUser.id),
-        listGrantedRoles(client, authUser.id),
         listOwnRoleVerifications(client, authUser.id),
       ]);
 
       setProfile(profileRow);
-      setGrantedRoles(roles);
       setVerifications(verificationRows);
 
       const effectiveRole = profileRow.active_role ?? profileRow.primary_role ?? null;
@@ -200,13 +165,72 @@ export function DashboardClient() {
     void loadWorkspace();
   }, [loadWorkspace]);
 
+  useEffect(() => {
+    setSavedPropertyIds(readSavedPropertyIds());
+    setRecentSearches(readRecentPropertySearches());
+
+    const client = getSupabaseBrowserClient();
+    if (!client) return;
+
+    let active = true;
+    void listPublishedProperties(client, { limit: 24 })
+      .then(async (rows) => {
+        if (!active) return;
+        setDiscoveryProperties(rows);
+        if (!rows.length) return;
+        try {
+          const images = await listPublishedPropertyImages(client, rows.map((property) => property.id));
+          if (!active) return;
+          setDiscoveryImages(images.reduce<Record<string, string>>((result, image) => {
+            if (!result[image.propertyId]) result[image.propertyId] = image.url;
+            return result;
+          }, {}));
+        } catch {
+          if (active) setDiscoveryError("Some property photos could not be loaded.");
+        }
+      })
+      .catch(() => {
+        if (active) setDiscoveryError("Property recommendations are temporarily unavailable.");
+      });
+
+    return () => {
+      active = false;
+    };
+  }, []);
+
   const activeRole: UserRole | null = profile?.active_role ?? profile?.primary_role ?? null;
   const workspace = roleWorkspaceInfo(activeRole);
-  const capabilities = getRoleCapabilities(activeRole);
-  const isAdminAccount = grantedRoles.includes("admin");
-  const switchableRoles = grantedRoles.filter(
-    (role): role is SelfServiceRole => isSelfServiceRole(role),
+
+  const savedProperties = useMemo(
+    () => discoveryProperties.filter((property) => savedPropertyIds.includes(property.id)),
+    [discoveryProperties, savedPropertyIds],
   );
+  const recentSearchMatches = useMemo(() => {
+    const matches: PublicProperty[] = [];
+    const seen = new Set<string>();
+    for (const search of recentSearches) {
+      for (const property of discoveryProperties) {
+        if (
+          !seen.has(property.id) &&
+          !savedPropertyIds.includes(property.id) &&
+          matchesRecentPropertySearch(property, search)
+        ) {
+          seen.add(property.id);
+          matches.push(property);
+        }
+        if (matches.length >= 8) return matches;
+      }
+    }
+    return matches;
+  }, [discoveryProperties, recentSearches, savedPropertyIds]);
+
+  function toggleSavedProperty(id: string) {
+    setSavedPropertyIds((current) => {
+      const next = current.includes(id) ? current.filter((value) => value !== id) : [...current, id];
+      writeSavedPropertyIds(next);
+      return next;
+    });
+  }
 
   const roleVerifications = useMemo(() => {
     if (!activeRole) return [];
@@ -235,30 +259,6 @@ export function DashboardClient() {
     return representatives.filter((rep) => rep.status === "active");
   }, [representatives]);
 
-  async function handleQuickSwitch(role: SelfServiceRole) {
-    if (role === activeRole || !userId) return;
-    const client = getSupabaseBrowserClient();
-    if (!client) return;
-
-    setNotice(null);
-    setSwitchingRole(role);
-    try {
-      await activateSelfServiceRole(client, role, { isGranted: true });
-      notifyProfileUpdated();
-      await loadWorkspace();
-      setNotice({
-        kind: "success",
-        text: `Switched active role to ${roleDisplayName(role)}. Your workspace and capabilities are now updated.`,
-      });
-    } catch (switchError) {
-      setNotice({
-        kind: "error",
-        text: describeRoleManagementError(switchError),
-      });
-    } finally {
-      setSwitchingRole(null);
-    }
-  }
 
   return (
     <main className="home sd-page">
@@ -306,14 +306,7 @@ export function DashboardClient() {
             <div className="section-inner ws-hero-inner">
               <div className="ws-hero-copy">
                 <div className="ws-role-row">
-                  <span className="ws-role-chip">
-                    <CheckIcon width={13} height={13} />
-                    Acting as {roleDisplayName(activeRole)}
-                  </span>
-                  <Link className="ws-switch-link" href="/account/roles">
-                    Manage roles
-                    <ArrowRightIcon width={14} height={14} />
-                  </Link>
+                  <span className="ws-role-chip">{roleDisplayName(activeRole)}</span>
                 </div>
                 <p className="eyebrow">{workspace.eyebrow}</p>
                 <h1 id="workspace-title">{workspace.headline}</h1>
@@ -324,84 +317,69 @@ export function DashboardClient() {
                     {workspace.primaryCtaLabel}
                     <ArrowRightIcon width={16} height={16} />
                   </Link>
-                  <Link className="btn btn-secondary" href="/account/roles">
-                    Switch role
-                  </Link>
                 </div>
               </div>
 
-              {!isAdminAccount && switchableRoles.length > 1 && (
-                <div className="ws-switcher" role="group" aria-label="Quick role switch">
-                  <span className="ws-switcher-label">Quick switch</span>
-                  <div className="ws-switcher-pills">
-                    {switchableRoles.map((role) => {
-                      const isCurrent = role === activeRole;
-                      return (
-                        <button
-                          key={role}
-                          type="button"
-                          className={`ws-switcher-pill ${isCurrent ? "is-active" : ""}`}
-                          aria-pressed={isCurrent}
-                          disabled={isCurrent || switchingRole !== null}
-                          onClick={() => void handleQuickSwitch(role)}
-                        >
-                          {switchingRole === role ? "Switching…" : roleDisplayName(role)}
-                        </button>
-                      );
-                    })}
-                  </div>
-                </div>
-              )}
+
             </div>
           </section>
 
           <div className="section-inner ws-main">
-            {notice && (
-              <p
-                className={`ws-banner ${notice.kind === "error" ? "ws-banner-error" : "ws-banner-success"}`}
-                role={notice.kind === "error" ? "alert" : "status"}
-              >
-                {notice.text}
-              </p>
-            )}
-
-            <section className="ws-section" aria-labelledby="ws-capabilities-title">
+            <section className="ws-section ws-discovery-feed" aria-labelledby="ws-discovery-title">
               <div className="ws-section-head">
                 <div>
-                  <p className="eyebrow">ACTIVE ROLE CAPABILITIES</p>
-                  <h2 id="ws-capabilities-title">
-                    What you can do as {roleDisplayName(activeRole)}
-                  </h2>
+                  <p className="eyebrow">YOUR PROPERTY FEED</p>
+                  <h2 id="ws-discovery-title">Saved homes &amp; recent matches</h2>
                 </div>
+                <Link className="ws-cap-link" href="/properties">Explore properties <ArrowRightIcon width={14} height={14} /></Link>
               </div>
 
-              <div className="ws-cap-grid">
-                {capabilities.map((capability) => (
-                  <article className="ws-cap-card" key={capability.id}>
-                    <div className="ws-cap-top">
-                      <span className="ws-cap-icon" aria-hidden="true">
-                        <CapabilityIcon id={capability.id} />
-                      </span>
-                      <span
-                        className={
-                          capability.status === "live"
-                            ? "ws-pill ws-pill-live"
-                            : "ws-pill ws-pill-muted"
-                        }
-                      >
-                        {capability.status === "live" ? "Active" : "Planned"}
-                      </span>
-                    </div>
-                    <h3>{capability.label}</h3>
-                    <p>{capability.description}</p>
-                    {capability.href && (
-                      <Link className="ws-cap-link" href={capability.href}>
-                        Open
-                        <ArrowRightIcon width={14} height={14} />
+              <div className="ws-discovery-group">
+                <div className="ws-discovery-group-head"><h3>Saved properties</h3></div>
+                {savedProperties.length ? (
+                  <div className="hp-property-carousel" role="group" aria-label="Saved properties">
+                    {savedProperties.map((property) => (
+                      <HomePropertyCard
+                        key={property.id}
+                        property={property}
+                        imageUrl={discoveryImages[property.id]}
+                        saved={savedPropertyIds.includes(property.id)}
+                        onToggleSave={toggleSavedProperty}
+                      />
+                    ))}
+                  </div>
+                ) : (
+                  <p className="ws-discovery-empty">Save a property while browsing to keep it here.</p>
+                )}
+              </div>
+
+              <div className="ws-discovery-group">
+                <div className="ws-discovery-group-head"><h3>Matches from recent searches</h3></div>
+                {recentSearches.length > 0 && (
+                  <div className="ws-discovery-searches">
+                    {recentSearches.slice(0, 3).map((search) => (
+                      <Link className="ws-discovery-search-link" href={search.href} key={`${search.href}-${search.savedAt}`}>
+                        {describeRecentPropertySearch(search)}
                       </Link>
-                    )}
-                  </article>
-                ))}
+                    ))}
+                  </div>
+                )}
+                {recentSearchMatches.length ? (
+                  <div className="hp-property-carousel" role="group" aria-label="Recent search property matches">
+                    {recentSearchMatches.map((property) => (
+                      <HomePropertyCard
+                        key={property.id}
+                        property={property}
+                        imageUrl={discoveryImages[property.id]}
+                        saved={savedPropertyIds.includes(property.id)}
+                        onToggleSave={toggleSavedProperty}
+                      />
+                    ))}
+                  </div>
+                ) : (
+                  <p className="ws-discovery-empty">Your property search matches will appear here after you search.</p>
+                )}
+                {discoveryError && <p className="ws-discovery-empty" role="status">{discoveryError}</p>}
               </div>
             </section>
 
@@ -443,10 +421,6 @@ export function DashboardClient() {
                       <h2 id="ws-listings-title">
                         {activeRole === "landlord" ? "My Properties & Units" : "Managed Listings"}
                       </h2>
-                      <p>
-                        Live records loaded from Supabase under your account’s row-level security
-                        policies.
-                      </p>
                     </div>
                     <Link className="btn btn-primary btn-sm" href="/list-property">
                       <PlusIcon width={15} height={15} />
@@ -578,45 +552,7 @@ export function DashboardClient() {
                   </section>
                 )}
 
-                <section className="ws-section" aria-labelledby="ws-planned-title">
-                  <div className="ws-section-head">
-                    <div>
-                      <p className="eyebrow">NOT YET LIVE</p>
-                      <h2 id="ws-planned-title">
-                        {activeRole === "landlord"
-                          ? "Tenants, Leases & Rent Collection"
-                          : "Inspection Requests & Client Enquiries"}
-                      </h2>
-                    </div>
-                  </div>
-                  <div className="ws-note-card ws-note-card-warn">
-                    <AlertIcon width={16} height={16} />
-                    <p>
-                      {activeRole === "landlord"
-                        ? "Tenant rosters, lease setup, rent obligations and payment/escrow settlement are not connected to the database yet. No rent is collected or held in escrow in this environment."
-                        : "Inspection booking requests, QR check-in validation and messaging are not connected yet. The exact inspection-fee calculation and settlement policy still awaits project-owner approval."}
-                    </p>
-                  </div>
-                </section>
               </>
-            ) : activeRole === "tenant" ? (
-              <section className="ws-section" aria-labelledby="ws-tenant-switch-title">
-                <div className="ws-section-head">
-                  <div>
-                    <p className="eyebrow">NEED MANAGEMENT TOOLS?</p>
-                    <h2 id="ws-tenant-switch-title">Switch role to act as Agent or Landlord</h2>
-                    <p>
-                      Your backend permissions follow your active role. Switching to Agent or
-                      Landlord unlocks property listing and management workspaces on the same
-                      account.
-                    </p>
-                  </div>
-                  <Link className="btn btn-primary btn-sm" href="/account/roles">
-                    Switch Role
-                    <ArrowRightIcon width={15} height={15} />
-                  </Link>
-                </div>
-              </section>
             ) : null}
 
             <section className="ws-section" aria-labelledby="ws-verification-title">
@@ -624,10 +560,6 @@ export function DashboardClient() {
                 <div>
                   <p className="eyebrow">TRUST &amp; VERIFICATION</p>
                   <h2 id="ws-verification-title">Verification status for {roleDisplayName(activeRole)}</h2>
-                  <p>
-                    Identity verification and property authorization are separate processes.
-                    Activating a role does not automatically verify it.
-                  </p>
                 </div>
               </div>
               {roleVerifications.length > 0 ? (

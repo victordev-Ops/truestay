@@ -713,7 +713,7 @@ export default function App() {
     if (!roleCanManageProperties(accountRole)) {
       setNotice({
         kind: "error",
-        text: `You are currently acting as ${roleDisplayName(accountRole)}. Switch to Agent or Landlord in Account → Switch Role to list properties.`,
+        text: `Your active role is ${roleDisplayName(accountRole)}. Choose Agent or Landlord from Account → Switch Role to list properties.`,
       });
       setView("account");
       return;
@@ -1112,7 +1112,7 @@ export default function App() {
           <div className="mobile-header-actions">
             <button
               type="button"
-              className="mobile-status"
+              className={`mobile-status ${accountRole ? "mobile-status-role" : ""}`}
               title={profile?.username ? `@${profile.username}` : undefined}
               onClick={() => setView("account")}
             >
@@ -1175,15 +1175,8 @@ export default function App() {
           <div className="mobile-workspace-head">
             <div>
               <p className="m-kicker">{roleWorkspaceInfo(accountRole).eyebrow}</p>
-              <h2>Acting as {roleDisplayName(accountRole)}</h2>
+              <span className="mobile-workspace-role-badge">{roleDisplayName(accountRole)}</span>
             </div>
-            <button
-              type="button"
-              className="mobile-header-cta"
-              onClick={() => setView("account")}
-            >
-              Switch Role
-            </button>
           </div>
           <p className="m-sub">{roleWorkspaceInfo(accountRole).summary}</p>
           <ul className="mobile-workspace-caps">

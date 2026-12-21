@@ -13,6 +13,7 @@ import {
   type PropertySearchModeValue,
 } from "@/components/property-search";
 import { getSupabaseBrowserClient } from "@/lib/supabase-browser";
+import { recordRecentPropertySearch, recordRecentPropertySearchFromParams } from "@/lib/property-discovery";
 
 type FeedState = "loading" | "ready" | "empty" | "error" | "missing-config";
 type ViewMode = "all" | "featured";
@@ -37,6 +38,7 @@ export function PropertiesClient() {
     const nextBedrooms = params.get("bedrooms");
     const nextMaxPrice = params.get("max_price");
     const shouldFocusSearch = params.get("search_focus") === "1";
+    recordRecentPropertySearchFromParams(params);
 
     if (nextType === "commercial") {
       setMode("commercial");
@@ -203,6 +205,7 @@ export function PropertiesClient() {
 
   function handleSearch(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
+    recordRecentPropertySearch({ query, mode, propertyType, bedrooms, maxPrice });
     syncUrl({ query });
   }
 

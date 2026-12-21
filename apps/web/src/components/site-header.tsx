@@ -4,12 +4,7 @@ import Image from "next/image";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { useEffect, useRef, useState, type ReactNode } from "react";
-import {
-  activateSelfServiceRole,
-  describeAuthError,
-  describeRoleManagementError,
-  signOutCurrentUser,
-} from "@truestay/data-access";
+import { describeAuthError, signOutCurrentUser } from "@truestay/data-access";
 import {
   roleCanManageProperties,
   roleDisplayName,
@@ -32,7 +27,6 @@ import {
   LockIcon,
   LogOutIcon,
   MenuIcon,
-  ModeSwitchIcon,
   PlusIcon,
   ReceiptIcon,
   SearchIcon,
@@ -65,8 +59,6 @@ type NavGroup = {
   items: NavItem[];
 };
 
-type ModeSwitchFeedback = { kind: "error" | "success"; text: string } | null;
-
 function isUserRole(value: unknown): value is UserRole {
   return (
     value === "tenant" ||
@@ -94,8 +86,6 @@ export function SiteHeader() {
   const [purpose, setPurpose] = useState<"sale" | "rent" | "">("");
   const [signingOut, setSigningOut] = useState(false);
   const [signOutError, setSignOutError] = useState("");
-  const [switchingMode, setSwitchingMode] = useState(false);
-  const [modeSwitchFeedback, setModeSwitchFeedback] = useState<ModeSwitchFeedback>(null);
 
   const drawerRef = useRef<HTMLDivElement | null>(null);
   const closeButtonRef = useRef<HTMLButtonElement | null>(null);
@@ -295,7 +285,6 @@ export function SiteHeader() {
   const role = user?.role ?? null;
   const canManageProperties = roleCanManageProperties(role);
   const workspace = roleWorkspaceInfo(role);
-  const nextModeRole = role === "landlord" ? "tenant" : "landlord";
 
   const navGroups: NavGroup[] = [
     {
@@ -481,38 +470,6 @@ export function SiteHeader() {
     }
   }
 
-  async function switchAccountMode() {
-    const client = getSupabaseBrowserClient();
-    if (!client || !user || switchingMode) {
-      if (!client) {
-        setModeSwitchFeedback({
-          kind: "error",
-          text: "Role switching is not available right now.",
-        });
-      }
-      return;
-    }
-
-    setSwitchingMode(true);
-    setModeSwitchFeedback(null);
-    try {
-      await activateSelfServiceRole(client, nextModeRole);
-      setUser((current) => (current ? { ...current, role: nextModeRole } : current));
-      window.dispatchEvent(new Event(PROFILE_UPDATED_EVENT));
-      setModeSwitchFeedback({
-        kind: "success",
-        text: `Switched to ${roleDisplayName(nextModeRole)} mode.`,
-      });
-      router.refresh();
-    } catch (error) {
-      setModeSwitchFeedback({
-        kind: "error",
-        text: describeRoleManagementError(error),
-      });
-    } finally {
-      setSwitchingMode(false);
-    }
-  }
 
   return (
     <>
@@ -592,20 +549,7 @@ export function SiteHeader() {
 
             {signedIn ? (
               <>
-                {role !== "admin" && authReady && (
-                  <button
-                    type="button"
-                    className={`icon-button role-mode-toggle header-role-toggle header-desktop-only ${
-                      role === "landlord" ? "is-landlord" : ""
-                    }`}
-                    onClick={() => void switchAccountMode()}
-                    disabled={switchingMode}
-                    aria-label={`Switch to ${nextModeRole} mode`}
-                    title={`Switch to ${nextModeRole} mode`}
-                  >
-                    <ModeSwitchIcon width={19} height={19} />
-                  </button>
-                )}
+
                 <Link
                   className="header-avatar header-desktop-only"
                   href="/account"
@@ -644,15 +588,6 @@ export function SiteHeader() {
               )
             )}
           </div>
-          {modeSwitchFeedback && (
-            <p
-              className={`role-mode-status ${modeSwitchFeedback.kind}`}
-              role={modeSwitchFeedback.kind === "error" ? "alert" : "status"}
-              aria-live={modeSwitchFeedback.kind === "error" ? "assertive" : "polite"}
-            >
-              {modeSwitchFeedback.text}
-            </p>
-          )}
         </div>
       </header>
 
@@ -699,22 +634,13 @@ export function SiteHeader() {
             </span>
             <span className="drawer-user-copy">
               <strong>{user?.name}</strong>
-              <span>{role ? `Acting as ${roleDisplayName(role)}` : "Complete your profile"}</span>
+              {role ? (
+                <span className="drawer-role-badge">{roleDisplayName(role)}</span>
+              ) : (
+                <span>Complete your profile</span>
+              )}
             </span>
-            {role !== "admin" && (
-              <button
-                type="button"
-                className={`drawer-user-link role-mode-toggle ${
-                  role === "landlord" ? "is-landlord" : ""
-                }`}
-                onClick={() => void switchAccountMode()}
-                disabled={switchingMode}
-                aria-label={`Switch to ${nextModeRole} mode`}
-              >
-                <ModeSwitchIcon width={18} height={18} />
-                <span>{switchingMode ? "Switching…" : `Switch to ${nextModeRole}`}</span>
-              </button>
-            )}
+
           </div>
         ) : (
           <div className="drawer-guest">
@@ -796,7 +722,7 @@ export function SiteHeader() {
             {signedIn
               ? canManageProperties
                 ? "List a property"
-                : "Switch role to list"
+                : "Manage roles"
               : "Join TrueStay"}
             <ArrowRightIcon width={17} height={17} />
           </Link>
