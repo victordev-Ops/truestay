@@ -4,15 +4,21 @@ import Image from "next/image";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { useEffect, useRef, useState, type ReactNode } from "react";
-import { describeAuthError, signOutCurrentUser } from "@truestay/data-access";
+import {
+  activateSelfServiceRole,
+  describeAuthError,
+  describeRoleManagementError,
+  signOutCurrentUser,
+} from "@truestay/data-access";
 import {
   roleCanManageProperties,
   roleDisplayName,
   roleWorkspaceInfo,
   type UserRole,
+  type SelfServiceRole,
 } from "@truestay/types";
 import { getSupabaseBrowserClient } from "@/lib/supabase-browser";
-import { PROFILE_UPDATED_EVENT } from "@/lib/auth";
+import { PROFILE_UPDATED_EVENT, destinationForRole } from "@/lib/auth";
 import {
   ArrowRightIcon,
   BellIcon,
@@ -86,9 +92,13 @@ export function SiteHeader() {
   const [purpose, setPurpose] = useState<"sale" | "rent" | "">("");
   const [signingOut, setSigningOut] = useState(false);
   const [signOutError, setSignOutError] = useState("");
+  const [roleMenuOpen, setRoleMenuOpen] = useState(false);
+  const [switchingRole, setSwitchingRole] = useState<SelfServiceRole | null>(null);
+  const [roleMenuError, setRoleMenuError] = useState("");
 
   const drawerRef = useRef<HTMLDivElement | null>(null);
   const closeButtonRef = useRef<HTMLButtonElement | null>(null);
+  const roleMenuRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
     const supabase = getSupabaseBrowserClient();
@@ -231,7 +241,24 @@ export function SiteHeader() {
 
   useEffect(() => {
     setOpen(false);
+    setRoleMenuOpen(false);
   }, [pathname]);
+
+  useEffect(() => {
+    if (!roleMenuOpen) return;
+    function closeOnOutside(event: PointerEvent) {
+      if (!roleMenuRef.current?.contains(event.target as Node)) setRoleMenuOpen(false);
+    }
+    function closeOnEscape(event: KeyboardEvent) {
+      if (event.key === "Escape") setRoleMenuOpen(false);
+    }
+    document.addEventListener("pointerdown", closeOnOutside);
+    document.addEventListener("keydown", closeOnEscape);
+    return () => {
+      document.removeEventListener("pointerdown", closeOnOutside);
+      document.removeEventListener("keydown", closeOnEscape);
+    };
+  }, [roleMenuOpen]);
 
   useEffect(() => {
     if (!open) return;
@@ -280,6 +307,24 @@ export function SiteHeader() {
       previousFocus?.focus?.();
     };
   }, [open]);
+
+  async function switchHeaderRole(nextRole: SelfServiceRole) {
+    const client = getSupabaseBrowserClient();
+    if (!client || !user || switchingRole) return;
+    setSwitchingRole(nextRole);
+    setRoleMenuError("");
+    try {
+      await activateSelfServiceRole(client, nextRole);
+      setRoleMenuOpen(false);
+      setSwitchingRole(null);
+      window.dispatchEvent(new Event(PROFILE_UPDATED_EVENT));
+      router.replace(destinationForRole(nextRole));
+      router.refresh();
+    } catch (switchError) {
+      setRoleMenuError(describeRoleManagementError(switchError));
+      setSwitchingRole(null);
+    }
+  }
 
   const signedIn = Boolean(user);
   const role = user?.role ?? null;
@@ -557,6 +602,49 @@ export function SiteHeader() {
                 >
                   <span aria-hidden="true">{initialsFor(user?.name ?? "", user?.email ?? null)}</span>
                 </Link>
+                {role !== "admin" && (
+                  <div className="header-role-switcher" ref={roleMenuRef}>
+                    <button
+                      type="button"
+                      className="icon-button header-role-trigger"
+                      aria-label="Switch account role"
+                      aria-haspopup="menu"
+                      aria-expanded={roleMenuOpen}
+                      onClick={() => {
+                        setRoleMenuOpen((value) => !value);
+                        setRoleMenuError("");
+                      }}
+                    >
+                      <span aria-hidden="true">⋮</span>
+                    </button>
+                    {roleMenuOpen && (
+                      <div className="header-role-menu" role="menu" aria-label="Switch role">
+                        <span className="header-role-menu-title">Switch workspace</span>
+                        {(["tenant", "agent", "landlord"] as SelfServiceRole[]).map((nextRole) => (
+                          <button
+                            type="button"
+                            role="menuitem"
+                            key={nextRole}
+                            className={`header-role-option ${role === nextRole ? "active" : ""}`}
+                            disabled={switchingRole !== null}
+                            onClick={() => void switchHeaderRole(nextRole)}
+                          >
+                            <span>{roleDisplayName(nextRole)}</span>
+                            {switchingRole === nextRole ? (
+                              <span className="header-role-option-state">Switching…</span>
+                            ) : role === nextRole ? (
+                              <span className="header-role-option-state">Current</span>
+                            ) : null}
+                          </button>
+                        ))}
+                        {roleMenuError && <p className="header-role-menu-error" role="alert">{roleMenuError}</p>}
+                        <Link className="header-role-manage" href="/account/roles" onClick={() => setRoleMenuOpen(false)}>
+                          Manage all roles
+                        </Link>
+                      </div>
+                    )}
+                  </div>
+                )}
                 <Link
                   className="header-cta header-post-cta header-desktop-only"
                   href={canManageProperties ? "/list-property" : workspace.primaryCtaHref}

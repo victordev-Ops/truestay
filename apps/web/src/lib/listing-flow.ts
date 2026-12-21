@@ -23,6 +23,8 @@ export interface ListingDraft {
   ownerName: string;
   area: string;
   exactAddress: string;
+  latitude: number | null;
+  longitude: number | null;
   apartmentName: string;
   bhk: string;
   bathrooms: string;
@@ -271,6 +273,8 @@ export function createEmptyListingDraft(): ListingDraft {
     ownerName: "",
     area: "",
     exactAddress: "",
+    latitude: null,
+    longitude: null,
     apartmentName: "",
     bhk: "",
     bathrooms: "",

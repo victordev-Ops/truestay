@@ -10,6 +10,7 @@ import { roleCanManageProperties, roleDisplayName, type UserRole } from "@truest
 import { getSupabaseBrowserClient } from "@/lib/supabase-browser";
 import { SiteFooter } from "@/components/site-footer";
 import { SiteHeader } from "@/components/site-header";
+import { PropertyLocationPicker } from "@/components/property-location-picker";
 import {
   ArrowRightIcon,
   BuildingIcon,
@@ -70,6 +71,7 @@ type MediaItem = {
   url: string;
   file: File;
   status: "ready" | "uploading" | "uploaded" | "error";
+  progress: number;
   storagePath?: string;
   error?: string;
   fallbackAttempted?: boolean;
@@ -262,7 +264,7 @@ export function ListingFlowClient() {
     const photoSlotIndexes = media.flatMap((item, index) => (item ? [index] : []));
     setMedia((current) =>
       current.map((item) =>
-        item ? { ...item, status: "ready", storagePath: undefined, error: undefined } : null,
+        item ? { ...item, status: "ready", progress: 0, storagePath: undefined, error: undefined } : null,
       ),
     );
     try {
@@ -284,6 +286,8 @@ export function ListingFlowClient() {
         city: resolveCityName(draft),
         area: draft.area.trim() || null,
         exactAddress: draft.exactAddress,
+        latitude: draft.latitude,
+        longitude: draft.longitude,
         amenitySlugs: draft.amenities,
         photos: media.flatMap((item) => (item ? [item.file] : [])),
         publish,
@@ -296,6 +300,7 @@ export function ListingFlowClient() {
                 ? {
                     ...item,
                     status: status === "failed" ? "error" : status,
+                    progress: details?.progress ?? (status === "uploaded" ? 100 : item.progress),
                     storagePath: details?.path,
                     error: details?.error,
                   }
@@ -409,6 +414,7 @@ export function ListingFlowClient() {
               url: nextUrl,
               file: normalizedFile,
               status: "ready",
+              progress: 0,
               fallbackAttempted: usedDataUrlFallback,
             }
           : item,
@@ -884,18 +890,20 @@ export function ListingFlowClient() {
                     />
                   </label>
 
-                  <label className="lf-field lf-field-wide">
-                    Exact property address
-                    <input
-                      type="text"
-                      value={draft.exactAddress}
-                      maxLength={500}
-                      placeholder="Street address and house/building number"
-                      aria-invalid={addressInvalid ? true : undefined}
-                      onChange={(event) => updateDraft({ exactAddress: event.target.value })}
+                  <div className="lf-field-wide">
+                    <PropertyLocationPicker
+                      address={draft.exactAddress}
+                      latitude={draft.latitude}
+                      longitude={draft.longitude}
+                      onAddressChange={(exactAddress: string) => updateDraft({ exactAddress })}
+                      onCoordinatesChange={(latitude: number | null, longitude: number | null) => updateDraft({ latitude, longitude })}
                     />
-                    <span className="lf-optional">Kept private; it is not shown on the public listing.</span>
-                  </label>
+                    {addressInvalid && (
+                      <p className="lf-location-error" role="alert">
+                        Enter the exact property address (at least 5 characters).
+                      </p>
+                    )}
+                  </div>
 
                   <label className="lf-field">
                     {purposeForDraft(draft) === "rent" ? "Expected rent in Naira" : "Sale price in Naira"}
@@ -1021,15 +1029,35 @@ export function ListingFlowClient() {
                               />
                             </label>
                             {index === 0 && <span className="lf-media-cover">Cover</span>}
-                            <span
-                              className={`lf-media-status ${item.status}`}
-                              role={item.status === "error" ? "alert" : "status"}
-                            >
-                              {item.status === "ready" && "Ready to upload"}
-                              {item.status === "uploading" && "Uploading…"}
-                              {item.status === "uploaded" && "Uploaded"}
-                              {item.status === "error" && (item.error || "Upload failed")}
-                            </span>
+                            {item.status === "uploading" ? (
+                              <div
+                                className="lf-upload-ring"
+                                role="status"
+                                aria-label={`Uploading ${label}: ${item.progress}%`}
+                              >
+                                <svg viewBox="0 0 44 44" aria-hidden="true">
+                                  <circle className="lf-upload-ring-track" cx="22" cy="22" r="18" />
+                                  <circle
+                                    className="lf-upload-ring-value"
+                                    cx="22"
+                                    cy="22"
+                                    r="18"
+                                    strokeDasharray={113.1}
+                                    strokeDashoffset={113.1 * (1 - item.progress / 100)}
+                                  />
+                                </svg>
+                                <span>{item.progress}%</span>
+                              </div>
+                            ) : (
+                              <span
+                                className={`lf-media-status ${item.status}`}
+                                role={item.status === "error" ? "alert" : "status"}
+                              >
+                                {item.status === "ready" && "Ready to upload"}
+                                {item.status === "uploaded" && "Uploaded"}
+                                {item.status === "error" && (item.error || "Upload failed")}
+                              </span>
+                            )}
                             <button
                               type="button"
                               className="lf-media-remove"

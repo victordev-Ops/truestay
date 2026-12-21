@@ -144,6 +144,8 @@ export interface PublishPropertyListingInput {
   city: string;
   area: string | null;
   exactAddress: string;
+  latitude?: number | null;
+  longitude?: number | null;
   amenitySlugs: string[];
   photos: File[];
   /** Keep the saved property private as a draft when false. Defaults to true. */
@@ -151,7 +153,7 @@ export interface PublishPropertyListingInput {
   onPhotoUploadStateChange?: (
     index: number,
     state: "ready" | "uploading" | "uploaded" | "failed",
-    details?: { path?: string; error?: string },
+    details?: { path?: string; error?: string; progress?: number },
   ) => void;
 }
 
@@ -583,6 +585,61 @@ function makePropertySlug(title: string): string {
   return `${base || "property"}-${crypto.randomUUID().slice(0, 8)}`;
 }
 
+
+async function uploadPropertyPhotoWithProgress(
+  client: TrueStaySupabaseClient,
+  path: string,
+  photo: File,
+  onProgress: (percentage: number) => void,
+): Promise<string> {
+  const { data, error } = await client.auth.getSession();
+  if (error) throw error;
+  const accessToken = data.session?.access_token;
+  if (!accessToken) throw new Error("Your session has expired. Please sign in again.");
+
+  const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL;
+  const publishableKey = process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY;
+  if (!supabaseUrl || !publishableKey) {
+    throw new Error("Supabase URL and publishable key are not configured.");
+  }
+
+  const encodedPath = path.split("/").map(encodeURIComponent).join("/");
+  return new Promise((resolve, reject) => {
+    const request = new XMLHttpRequest();
+    request.open(
+      "POST",
+      `${supabaseUrl}/storage/v1/object/property-media/${encodedPath}`,
+    );
+    request.setRequestHeader("apikey", publishableKey);
+    request.setRequestHeader("Authorization", `Bearer ${accessToken}`);
+    request.setRequestHeader("Content-Type", photo.type);
+    request.setRequestHeader("x-upsert", "false");
+    request.upload.onprogress = (event) => {
+      if (event.lengthComputable && event.total > 0) {
+        onProgress(Math.min(99, Math.round((event.loaded / event.total) * 100)));
+      }
+    };
+    request.onerror = () => reject(new Error("Photo upload failed. Check your internet connection."));
+    request.onabort = () => reject(new Error("Photo upload was cancelled."));
+    request.onload = () => {
+      if (request.status >= 200 && request.status < 300) {
+        onProgress(100);
+        resolve(path);
+        return;
+      }
+      let message = "Photo upload failed.";
+      try {
+        const response = JSON.parse(request.responseText) as { message?: string; error?: string };
+        message = response.message ?? response.error ?? message;
+      } catch {
+        // Keep the safe fallback message for non-JSON responses.
+      }
+      reject(new Error(message));
+    };
+    request.send(photo);
+  });
+}
+
 export async function publishPropertyListing(
   client: TrueStaySupabaseClient,
   input: PublishPropertyListingInput,
@@ -704,6 +761,8 @@ export async function publishPropertyListing(
       .insert({
         property_id: property.id,
         exact_address: input.exactAddress.trim(),
+        latitude: input.latitude ?? null,
+        longitude: input.longitude ?? null,
       });
 
     if (privateDetailsError) throw privateDetailsError;
@@ -741,23 +800,16 @@ export async function publishPropertyListing(
       attemptedPaths.push(requestedPath);
       operation = `upload photo ${position + 1}`;
       category = "storage";
-      input.onPhotoUploadStateChange?.(position, "uploading");
+      input.onPhotoUploadStateChange?.(position, "uploading", { progress: 0 });
       let storagePath: string;
       try {
-        const { data: uploadedFile, error: uploadError } = await client.storage
-          .from("property-media")
-          .upload(requestedPath, photo, {
-            contentType: photo.type,
-            upsert: false,
-          });
-
-        if (uploadError) throw uploadError;
-        storagePath = uploadedFile.path;
+        storagePath = await uploadPropertyPhotoWithProgress(
+          client,
+          requestedPath,
+          photo,
+          (progress) => input.onPhotoUploadStateChange?.(position, "uploading", { progress }),
+        );
         uploadedPaths.push({ path: storagePath, photoIndex: position });
-        if (storagePath !== requestedPath) attemptedPaths.push(storagePath);
-        if (storagePath !== requestedPath) {
-          throw new Error("The uploaded property photo returned an unexpected storage path.");
-        }
       } catch (uploadError) {
         failedPhotoIndexes.add(position);
         input.onPhotoUploadStateChange?.(position, "failed", {
@@ -765,7 +817,7 @@ export async function publishPropertyListing(
         });
         throw uploadError;
       }
-      input.onPhotoUploadStateChange?.(position, "uploaded", { path: storagePath });
+      input.onPhotoUploadStateChange?.(position, "uploaded", { path: storagePath, progress: 100 });
       // Persist the stable private-bucket path; signed URLs expire and are generated on reads.
       mediaRows.push({
         property_id: property.id,

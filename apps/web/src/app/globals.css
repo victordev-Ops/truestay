@@ -4015,3 +4015,156 @@ button.acct-row:hover { background: #1b1b1f; }
   .ws-cap-grid,
   .ws-prop-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
 }
+
+
+/* Nigerian property location picker */
+.lf-location-picker {
+  display: grid;
+  gap: 9px;
+  width: 100%;
+}
+.lf-location-address { width: 100%; }
+.lf-location-map-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+  color: var(--muted);
+  font-size: 11px;
+}
+.lf-location-current {
+  min-height: 32px;
+  padding: 0 10px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: #fff;
+  color: var(--navy);
+  font: inherit;
+  font-weight: 700;
+  cursor: pointer;
+}
+.lf-location-current:hover { border-color: var(--primary); color: var(--primary); }
+.lf-location-map {
+  width: 100%;
+  height: 260px;
+  overflow: hidden;
+  border: 1px solid var(--border-strong);
+  border-radius: 12px;
+  background: #f0eee8;
+}
+.lf-location-error {
+  margin: 0;
+  color: #a12620;
+  font-size: 11px;
+  line-height: 1.5;
+}
+.lf-location-coordinates {
+  margin: 0;
+  color: var(--muted);
+  font-size: 10px;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+.lf-upload-ring {
+  position: absolute;
+  right: 8px;
+  bottom: 8px;
+  z-index: 4;
+  width: 46px;
+  height: 46px;
+  display: grid;
+  place-items: center;
+  border-radius: 50%;
+  background: rgba(15, 27, 45, 0.88);
+  color: #fff;
+  font-size: 10px;
+  font-weight: 800;
+  font-variant-numeric: tabular-nums;
+}
+.lf-upload-ring svg {
+  position: absolute;
+  inset: 1px;
+  width: 44px;
+  height: 44px;
+  transform: rotate(-90deg);
+}
+.lf-upload-ring-track,
+.lf-upload-ring-value {
+  fill: none;
+  stroke-width: 3.5;
+}
+.lf-upload-ring-track { stroke: rgba(255, 255, 255, 0.25); }
+.lf-upload-ring-value {
+  stroke: #fff;
+  stroke-linecap: round;
+  transition: stroke-dashoffset 120ms linear;
+}
+.lf-upload-ring span { position: relative; }
+
+/* Compact role switcher in the site header */
+.header-role-switcher { position: relative; flex: 0 0 auto; }
+.header-role-trigger {
+  color: var(--navy);
+  font-size: 25px;
+  font-weight: 800;
+  line-height: 1;
+}
+.header-role-menu {
+  position: absolute;
+  top: calc(100% + 9px);
+  right: 0;
+  z-index: 90;
+  width: min(250px, calc(100vw - 28px));
+  padding: 8px;
+  border: 1px solid var(--border);
+  border-radius: 13px;
+  background: #fff;
+  box-shadow: 0 14px 38px rgba(15, 27, 45, 0.18);
+}
+.header-role-menu-title {
+  display: block;
+  padding: 7px 9px 9px;
+  color: var(--muted);
+  font-size: 10px;
+  font-weight: 800;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+.header-role-option {
+  width: 100%;
+  min-height: 39px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 8px 9px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--navy);
+  text-align: left;
+  font: inherit;
+  font-size: 12px;
+  font-weight: 650;
+  cursor: pointer;
+}
+.header-role-option:hover,
+.header-role-option.active { background: var(--cream); }
+.header-role-option:disabled { opacity: 0.6; cursor: wait; }
+.header-role-option-state { color: var(--primary); font-size: 10px; font-weight: 750; }
+.header-role-menu-error {
+  margin: 6px 8px;
+  color: #a12620;
+  font-size: 10px;
+  line-height: 1.45;
+}
+.header-role-manage {
+  display: block;
+  margin-top: 5px;
+  padding: 9px;
+  border-top: 1px solid var(--border);
+  color: var(--primary);
+  font-size: 11px;
+  font-weight: 750;
+}
