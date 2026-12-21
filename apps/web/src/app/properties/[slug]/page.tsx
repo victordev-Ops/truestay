@@ -11,7 +11,13 @@ import {
 import { formatPropertyPrice } from "@/components/property-card";
 import { SiteFooter } from "@/components/site-footer";
 import { SiteHeader } from "@/components/site-header";
-import { getPublishedPropertyBySlug, type PublicProperty } from "@truestay/data-access";
+import {
+  getPublishedPropertyBySlug,
+  listPublishedPropertyAmenities,
+  listPublishedPropertyImages,
+  type PublicProperty,
+  type PublicPropertyAmenity,
+} from "@truestay/data-access";
 import { getSupabasePublicServerClient } from "@/lib/supabase-public-server";
 
 type DetailParams = { slug: string };
@@ -61,6 +67,24 @@ export default async function PropertyDetailPage({
   const location =
     [property.area, property.city, property.state].filter(Boolean).join(", ") ||
     "Location available on request";
+  const client = getSupabasePublicServerClient();
+  let coverImageUrl: string | undefined;
+  let amenities: PublicPropertyAmenity[] = [];
+  let listingMediaError = "";
+
+  if (client) {
+    try {
+      const [images, propertyAmenities] = await Promise.all([
+        listPublishedPropertyImages(client, [property.id]),
+        listPublishedPropertyAmenities(client, property.id),
+      ]);
+      coverImageUrl = images[0]?.url;
+      amenities = propertyAmenities;
+    } catch (error) {
+      console.error("Failed to load published property media and amenities", error);
+      listingMediaError = "Some property photos or features could not be loaded.";
+    }
+  }
 
   return (
     <main className="home property-detail-page">
@@ -75,7 +99,11 @@ export default async function PropertyDetailPage({
 
           <div className="detail-layout">
             <article>
-              <div className="detail-media" aria-hidden="true">
+              <div className={`detail-media ${coverImageUrl ? "has-image" : ""}`}>
+                {coverImageUrl && (
+                  // eslint-disable-next-line @next/next/no-img-element
+                  <img className="detail-cover-image" src={coverImageUrl} alt={property.title} />
+                )}
                 <span>{property.purpose === "rent" ? "For rent" : "For sale"}</span>
                 <strong>{property.property_type.replaceAll("_", " ")}</strong>
               </div>
@@ -89,6 +117,16 @@ export default async function PropertyDetailPage({
                 {formatPropertyPrice(property)}
                 <span>{property.purpose === "rent" ? " / rent" : " / sale"}</span>
               </p>
+              {property.maintenance_fee_minor !== null && (
+                <p className="detail-maintenance">
+                  Maintenance:{" "}
+                  {new Intl.NumberFormat("en-NG", {
+                    style: "currency",
+                    currency: property.currency || "NGN",
+                    maximumFractionDigits: 0,
+                  }).format(Number(property.maintenance_fee_minor) / 100)}
+                </p>
+              )}
 
               <div className="detail-facts">
                 <div>
@@ -113,6 +151,21 @@ export default async function PropertyDetailPage({
                 <h2>About this property</h2>
                 <p>{property.description}</p>
               </div>
+              {amenities.length > 0 && (
+                <div className="detail-amenities">
+                  <h2>Utilities &amp; amenities</h2>
+                  <ul>
+                    {amenities.map((amenity) => (
+                      <li key={amenity.amenity_id}>{amenity.name}</li>
+                    ))}
+                  </ul>
+                </div>
+              )}
+              {listingMediaError && (
+                <p className="feed-message feed-error" role="status">
+                  {listingMediaError}
+                </p>
+              )}
             </article>
 
             <aside className="detail-side">

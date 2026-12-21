@@ -1,7 +1,11 @@
 "use client";
 
 import { useEffect, useMemo, useState, type FormEvent } from "react";
-import { listPublishedProperties, type PublicProperty } from "@truestay/data-access";
+import {
+  listPublishedProperties,
+  listPublishedPropertyImages,
+  type PublicProperty,
+} from "@truestay/data-access";
 import { PropertyCard } from "@/components/property-card";
 import {
   PropertySearch,
@@ -15,7 +19,9 @@ type ViewMode = "all" | "featured";
 
 export function PropertiesClient() {
   const [properties, setProperties] = useState<PublicProperty[]>([]);
+  const [propertyImages, setPropertyImages] = useState<Record<string, string>>({});
   const [feedState, setFeedState] = useState<FeedState>("loading");
+  const [mediaError, setMediaError] = useState("");
   const [query, setQuery] = useState("");
   const [mode, setMode] = useState<PropertySearchModeValue>("rent");
   const [propertyType, setPropertyType] = useState("all");
@@ -60,10 +66,29 @@ export function PropertiesClient() {
     let active = true;
 
     listPublishedProperties(client, { limit: 60 })
-      .then((rows) => {
+      .then(async (rows) => {
         if (!active) return;
         setProperties(rows);
         setFeedState(rows.length ? "ready" : "empty");
+
+        if (rows.length === 0) return;
+
+        try {
+          const images = await listPublishedPropertyImages(
+            client,
+            rows.map((property) => property.id),
+          );
+          if (!active) return;
+          setPropertyImages(
+            images.reduce<Record<string, string>>((result, image) => {
+              if (!result[image.propertyId]) result[image.propertyId] = image.url;
+              return result;
+            }, {}),
+          );
+        } catch (error: unknown) {
+          console.error("Failed to load published property photos", error);
+          if (active) setMediaError("Some property photos could not be loaded. Please refresh to try again.");
+        }
       })
       .catch((error: unknown) => {
         console.error("Failed to load published properties", error);
@@ -224,13 +249,6 @@ export function PropertiesClient() {
         hasActiveFilters={hasFilters}
       />
 
-      <div className="properties-heading">
-        <h2>{heading}</h2>
-        <span className="properties-count">
-          {feedState === "ready" ? `${visibleProperties.length} properties` : ""}
-        </span>
-      </div>
-
       {feedState === "loading" && <p className="feed-message">Loading properties…</p>}
       {feedState === "missing-config" && (
         <p className="feed-message">
@@ -242,22 +260,28 @@ export function PropertiesClient() {
           We couldn’t load properties right now. Please refresh and try again.
         </p>
       )}
-      {feedState === "empty" && (
-        <p className="feed-message">
-          No published properties are available yet. New approved listings will appear here.
-        </p>
+      {feedState === "ready" && visibleProperties.length > 0 && (
+        <>
+          {mediaError && (
+            <p className="feed-message feed-error" role="alert">
+              {mediaError}
+            </p>
+          )}
+          <div className="properties-heading">
+            <h2>{heading}</h2>
+            <span className="properties-count">{visibleProperties.length} properties</span>
+          </div>
+          <div className="property-grid">
+            {visibleProperties.map((property) => (
+              <PropertyCard
+                property={property}
+                imageUrl={propertyImages[property.id]}
+                key={property.id}
+              />
+            ))}
+          </div>
+        </>
       )}
-      {feedState === "ready" && visibleProperties.length === 0 && (
-        <p className="feed-message">
-          No properties match your filters. Try another location, purpose or property type.
-        </p>
-      )}
-
-      <div className="property-grid">
-        {visibleProperties.map((property) => (
-          <PropertyCard property={property} key={property.id} />
-        ))}
-      </div>
     </section>
   );
 }

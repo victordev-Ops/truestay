@@ -17,9 +17,11 @@ export function formatPropertyPrice(property: PublicProperty): string {
 export function PropertyCard({
   property,
   compact = false,
+  imageUrl,
 }: {
   property: PublicProperty;
   compact?: boolean;
+  imageUrl?: string;
 }) {
   const location =
     [property.area, property.city, property.state].filter(Boolean).join(", ") ||
@@ -32,7 +34,11 @@ export function PropertyCard({
         href={`/properties/${property.slug}`}
         aria-label={`View ${property.title} in ${location}`}
       >
-        <div className="property-placeholder" aria-hidden="true">
+        <div className={`property-placeholder ${imageUrl ? "has-image" : ""}`}>
+          {imageUrl && (
+            // eslint-disable-next-line @next/next/no-img-element
+            <img className="property-card-image" src={imageUrl} alt={property.title} />
+          )}
           <span className="property-purpose">
             {property.purpose === "rent" ? "For rent" : "For sale"}
           </span>

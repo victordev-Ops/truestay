@@ -245,6 +245,7 @@ export type Database = {
           title: string;
           description: string;
           price_minor: number;
+          maintenance_fee_minor: number | null;
           currency: string;
           bedrooms: number | null;
           bathrooms: number | null;
@@ -268,6 +269,7 @@ export type Database = {
           title: string;
           description: string;
           price_minor: number;
+          maintenance_fee_minor?: number | null;
           currency?: string;
           bedrooms?: number | null;
           bathrooms?: number | null;
@@ -291,6 +293,7 @@ export type Database = {
           title?: string;
           description?: string;
           price_minor?: number;
+          maintenance_fee_minor?: number | null;
           currency?: string;
           bedrooms?: number | null;
           bathrooms?: number | null;
@@ -572,6 +575,7 @@ export type Database = {
           published_at: string | null;
           created_at: string;
           authorization_status: Database["public"]["Enums"]["authorization_status"];
+          maintenance_fee_minor: number | null;
         };
         Relationships: [];
       };

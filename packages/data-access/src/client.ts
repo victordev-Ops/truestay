@@ -10,6 +10,7 @@ import {
 } from "@supabase/supabase-js";
 import {
   isSelfServiceRole,
+  hasPublicContactDetails,
   validateUsername,
   type Database,
   type SelfServiceRole,
@@ -115,6 +116,36 @@ export type PublicProperty =
 
 export type PublicPropertyMedia =
   Database["public"]["Views"]["public_property_media"]["Row"];
+
+export type PublicPropertyAmenity =
+  Database["public"]["Views"]["public_property_amenities"]["Row"];
+
+export interface PublicPropertyImage {
+  propertyId: string;
+  url: string;
+  position: number;
+}
+
+export interface PublishPropertyListingInput {
+  ownerName: string;
+  ownerIsCurrentUser: boolean;
+  creatorRole: "agent" | "landlord" | "admin";
+  purpose: Database["public"]["Enums"]["property_purpose"];
+  propertyType: Database["public"]["Enums"]["property_type"];
+  title: string;
+  description: string;
+  priceMinor: number;
+  maintenanceFeeMinor: number | null;
+  bedrooms: number | null;
+  bathrooms: number | null;
+  toilets: number | null;
+  state: string;
+  city: string;
+  area: string | null;
+  exactAddress: string;
+  amenitySlugs: string[];
+  photos: File[];
+}
 
 export type PropertyContact =
   Database["public"]["Functions"]["get_property_contact"]["Returns"][number];
@@ -428,6 +459,327 @@ export async function listPublishedProperties(
   }
 
   return data ?? [];
+}
+
+export async function listPublishedPropertyImages(
+  client: TrueStaySupabaseClient,
+  propertyIds: string[],
+): Promise<PublicPropertyImage[]> {
+  if (propertyIds.length === 0) return [];
+
+  const { data: media, error } = await client
+    .from("public_property_media")
+    .select("property_id, storage_path, position")
+    .in("property_id", propertyIds)
+    .order("position", { ascending: true });
+
+  if (error) {
+    throw error;
+  }
+  if (!media?.length) return [];
+
+  const { data: signedUrls, error: signedUrlError } = await client.storage
+    .from("property-media")
+    .createSignedUrls(media.map((item) => item.storage_path), 60 * 60);
+
+  if (signedUrlError) {
+    throw signedUrlError;
+  }
+
+  const urlByPath = new Map(
+    (signedUrls ?? []).map((item) => [item.path, item.signedUrl]),
+  );
+
+  return media.flatMap((item) => {
+    const url = urlByPath.get(item.storage_path);
+    return url
+      ? [{ propertyId: item.property_id, url, position: item.position }]
+      : [];
+  });
+}
+
+export async function listPublishedPropertyAmenities(
+  client: TrueStaySupabaseClient,
+  propertyId: string,
+): Promise<PublicPropertyAmenity[]> {
+  const { data, error } = await client
+    .from("public_property_amenities")
+    .select("*")
+    .eq("property_id", propertyId)
+    .order("category", { ascending: true })
+    .order("name", { ascending: true });
+
+  if (error) {
+    throw error;
+  }
+
+  return data ?? [];
+}
+
+function errorText(error: unknown): string {
+  return error instanceof Error ? error.message : "An unexpected error occurred.";
+}
+
+function makePropertySlug(title: string): string {
+  const base = title
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-|-$/g, "")
+    .slice(0, 80);
+  return `${base || "property"}-${crypto.randomUUID().slice(0, 8)}`;
+}
+
+export async function publishPropertyListing(
+  client: TrueStaySupabaseClient,
+  input: PublishPropertyListingInput,
+): Promise<{ id: string; slug: string }> {
+  if (input.photos.length < 1 || input.photos.length > 6) {
+    throw new Error("Add at least one photo and no more than six.");
+  }
+  if (
+    [input.title, input.description, input.city, input.state, input.area ?? ""].some(
+      hasPublicContactDetails,
+    )
+  ) {
+    throw new Error("Remove phone numbers, emails or website links from public listing details.");
+  }
+
+  const { data: authData, error: authError } = await client.auth.getUser();
+  if (authError) throw authError;
+  if (!authData.user) throw new Error("Sign in before publishing a property.");
+
+  const userId = authData.user.id;
+  const uploadedPaths: string[] = [];
+  let ownerPartyId: string | null = null;
+  let propertyId: string | null = null;
+
+  try {
+    const { data: ownerParty, error: ownerError } = await client
+      .from("ownership_parties")
+      .insert({
+        party_type: "individual",
+        display_name: input.ownerName.trim() || "Property owner",
+        user_id: input.ownerIsCurrentUser ? userId : null,
+        created_by: userId,
+      })
+      .select("id")
+      .single();
+
+    if (ownerError) throw ownerError;
+    ownerPartyId = ownerParty.id;
+
+    const { data: property, error: propertyError } = await client
+      .from("properties")
+      .insert({
+        slug: makePropertySlug(input.title),
+        created_by_user_id: userId,
+        owner_party_id: ownerParty.id,
+        purpose: input.purpose,
+        property_type: input.propertyType,
+        title: input.title.trim(),
+        description: input.description.trim(),
+        price_minor: input.priceMinor,
+        maintenance_fee_minor: input.maintenanceFeeMinor,
+        bedrooms: input.bedrooms,
+        bathrooms: input.bathrooms,
+        toilets: input.toilets,
+        state: input.state,
+        city: input.city,
+        area: input.area,
+        status: "draft",
+      })
+      .select("id")
+      .single();
+
+    if (propertyError) throw propertyError;
+    propertyId = property.id;
+
+    if (input.creatorRole === "agent") {
+      const { error: representativeError } = await client
+        .from("property_representatives")
+        .insert({
+          property_id: property.id,
+          user_id: userId,
+          representative_role: "agent",
+          status: "pending",
+          authorized_by_party_id: null,
+          created_by: userId,
+        });
+
+      if (representativeError) throw representativeError;
+    }
+
+    const { error: privateDetailsError } = await client
+      .from("property_private_details")
+      .insert({
+        property_id: property.id,
+        exact_address: input.exactAddress.trim(),
+      });
+
+    if (privateDetailsError) throw privateDetailsError;
+
+    if (input.amenitySlugs.length > 0) {
+      const { data: amenities, error: amenitiesError } = await client
+        .from("amenities")
+        .select("id, slug")
+        .in("slug", input.amenitySlugs);
+
+      if (amenitiesError) throw amenitiesError;
+      if ((amenities ?? []).length !== new Set(input.amenitySlugs).size) {
+        throw new Error("Some selected amenities are unavailable. Refresh and try again.");
+      }
+
+      const { error: propertyAmenitiesError } = await client
+        .from("property_amenities")
+        .insert(
+          (amenities ?? []).map((amenity) => ({
+            property_id: property.id,
+            amenity_id: amenity.id,
+          })),
+        );
+
+      if (propertyAmenitiesError) throw propertyAmenitiesError;
+    }
+
+    const mediaRows: Database["public"]["Tables"]["property_media"]["Insert"][] = [];
+
+    for (const [position, photo] of input.photos.entries()) {
+      if (!["image/jpeg", "image/png", "image/webp"].includes(photo.type)) {
+        throw new Error("Photos must be JPG, PNG or WebP files.");
+      }
+      if (photo.size <= 0 || photo.size > 10 * 1024 * 1024) {
+        throw new Error("Each photo must be smaller than 10 MB.");
+      }
+
+      const extension = photo.type === "image/jpeg" ? "jpg" : photo.type.slice("image/".length);
+      const storagePath = `${property.id}/${crypto.randomUUID()}.${extension}`;
+      const { error: uploadError } = await client.storage
+        .from("property-media")
+        .upload(storagePath, photo, {
+          contentType: photo.type,
+          upsert: false,
+        });
+
+      if (uploadError) throw uploadError;
+      uploadedPaths.push(storagePath);
+      mediaRows.push({
+        property_id: property.id,
+        storage_path: storagePath,
+        media_type: "image",
+        mime_type: photo.type,
+        position,
+        alt_text: `${input.title} photo ${position + 1}`,
+        status: "approved",
+        created_by: userId,
+      });
+    }
+
+    if (mediaRows.length > 0) {
+      const { error: mediaError } = await client.from("property_media").insert(mediaRows);
+      if (mediaError) throw mediaError;
+    }
+
+    const { data: published, error: publishError } = await client
+      .from("properties")
+      .update({ status: "published" })
+      .eq("id", property.id)
+      .select("id, slug")
+      .single();
+
+    if (publishError) {
+      const { data: current, error: statusError } = await client
+        .from("properties")
+        .select("id, slug, status")
+        .eq("id", property.id)
+        .maybeSingle();
+
+      if (!statusError && current?.status === "published") {
+        return { id: current.id, slug: current.slug };
+      }
+
+      throw publishError;
+    }
+    return { id: published.id, slug: published.slug };
+  } catch (error) {
+    const cleanupFailures: string[] = [];
+    let cleanupAllowed = true;
+    let propertyDeleted = propertyId === null;
+
+    if (propertyId) {
+      try {
+        const { data: current, error: statusError } = await client
+          .from("properties")
+          .select("status")
+          .eq("id", propertyId)
+          .maybeSingle();
+
+        if (statusError) {
+          cleanupFailures.push(statusError.message);
+          cleanupAllowed = false;
+        } else if (current?.status === "published") {
+          cleanupFailures.push("The listing may already be live; check property search before retrying");
+          cleanupAllowed = false;
+        } else if (!current) {
+          propertyDeleted = true;
+        }
+      } catch (statusError) {
+        cleanupFailures.push(errorText(statusError));
+        cleanupAllowed = false;
+      }
+    }
+
+    if (cleanupAllowed) {
+      if (uploadedPaths.length > 0 && propertyId) {
+        try {
+          const { error: storageCleanupError } = await client.storage
+            .from("property-media")
+            .remove(uploadedPaths);
+          if (storageCleanupError) cleanupFailures.push(storageCleanupError.message);
+        } catch (storageCleanupError) {
+          cleanupFailures.push(errorText(storageCleanupError));
+        }
+      }
+
+      if (propertyId) {
+        try {
+          const { data: deleted, error: propertyCleanupError } = await client
+            .from("properties")
+            .delete()
+            .eq("id", propertyId)
+            .select("id")
+            .maybeSingle();
+          if (propertyCleanupError) cleanupFailures.push(propertyCleanupError.message);
+          else {
+            propertyDeleted = propertyDeleted || Boolean(deleted);
+            if (!propertyDeleted) {
+              cleanupFailures.push("The incomplete draft could not be removed from your listings");
+            }
+          }
+        } catch (propertyCleanupError) {
+          cleanupFailures.push(errorText(propertyCleanupError));
+        }
+      }
+
+      if (ownerPartyId && propertyDeleted) {
+        try {
+          const { error: ownerCleanupError } = await client
+            .from("ownership_parties")
+            .delete()
+            .eq("id", ownerPartyId);
+          if (ownerCleanupError) cleanupFailures.push(ownerCleanupError.message);
+        } catch (ownerCleanupError) {
+          cleanupFailures.push(errorText(ownerCleanupError));
+        }
+      }
+    }
+
+    const cleanupNote = cleanupFailures.length
+      ? ` Cleanup also needs attention: ${cleanupFailures.join("; ")}.`
+      : "";
+    throw new Error(`The listing was not published: ${errorText(error)}.${cleanupNote}`, {
+      cause: error,
+    });
+  }
 }
 
 export async function getPublishedPropertyBySlug(

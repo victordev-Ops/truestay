@@ -22,10 +22,12 @@ export function HomePropertyCard({
   property,
   saved,
   onToggleSave,
+  imageUrl,
 }: {
   property: PublicProperty;
   saved: boolean;
   onToggleSave: (id: string) => void;
+  imageUrl?: string;
 }) {
   const location =
     [property.area, property.city, property.state].filter(Boolean).join(", ") ||
@@ -41,7 +43,11 @@ export function HomePropertyCard({
         href={`/properties/${property.slug}`}
         aria-label={`View ${title} in ${location}, ${category}${verified ? ", authorization verified" : ""}`}
       >
-        <div className="hp-property-media" aria-hidden="true">
+        <div className={`hp-property-media ${imageUrl ? "has-photo" : ""}`} aria-hidden="true">
+          {imageUrl && (
+            // eslint-disable-next-line @next/next/no-img-element
+            <img className="hp-property-photo" src={imageUrl} alt="" />
+          )}
           <span className="hp-property-purpose">
             {property.purpose === "rent" ? "For rent" : "For sale"}
           </span>

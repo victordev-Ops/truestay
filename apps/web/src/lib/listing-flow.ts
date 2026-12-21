@@ -1,10 +1,10 @@
+import { hasPublicContactDetails } from "@truestay/types";
+
 /**
  * UI options and pure helpers for the web property listing flow.
  *
- * These are client-side flow choices tailored for the Nigerian market. They
- * intentionally do not change the approved property enums or business rules in
- * the backend schema; the final mapping to persisted listing fields will be
- * handled by the backend listing workflow once it is enabled.
+ * These are listing choices tailored for the Nigerian market and mapped to
+ * the shared property enums and amenity records before submission.
  */
 
 export type ListingCategory = "residential" | "commercial" | "land";
@@ -16,18 +16,27 @@ export type ListingStep = 1 | 2 | 3 | 4;
 export interface ListingDraft {
   city: string;
   otherCity: string;
+  otherState: string;
   propertyCategory: ListingCategory | "";
   adType: ListingAdType | "";
   homeType: string;
+  ownerName: string;
+  area: string;
+  exactAddress: string;
   apartmentName: string;
   bhk: string;
+  bathrooms: string;
+  toilets: string;
   expectedRent: string;
   maintenance: string;
+  amenities: string[];
 }
 
 export const MEDIA_SLOT_COUNT = 6;
 export const OTHER_CITY_VALUE = "other";
 export const MAX_NAIRA_DIGITS = 12;
+export const MAX_IMAGE_SIZE_BYTES = 10 * 1024 * 1024;
+export const ACCEPTED_IMAGE_TYPES = ["image/jpeg", "image/png", "image/webp"] as const;
 
 export const LISTING_STEPS: readonly { id: ListingStep; label: string; title: string; description: string }[] = [
   {
@@ -52,7 +61,7 @@ export const LISTING_STEPS: readonly { id: ListingStep; label: string; title: st
     id: 4,
     label: "Photos",
     title: "Add photos of your property",
-    description: "Upload up to six photos. Clear, well-lit images help your listing stand out.",
+    description: "Add at least one clear photo and publish immediately. Videos are not enabled yet.",
   },
 ];
 
@@ -69,6 +78,46 @@ export const NIGERIAN_CITIES = [
   { value: "uyo", label: "Uyo", state: "Akwa Ibom State" },
   { value: "abeokuta", label: "Abeokuta", state: "Ogun State" },
   { value: "jos", label: "Jos", state: "Plateau State" },
+] as const;
+
+export const NIGERIAN_STATES = [
+  "Abia State",
+  "Adamawa State",
+  "Akwa Ibom State",
+  "Anambra State",
+  "Bauchi State",
+  "Bayelsa State",
+  "Benue State",
+  "Borno State",
+  "Cross River State",
+  "Delta State",
+  "Ebonyi State",
+  "Edo State",
+  "Ekiti State",
+  "Enugu State",
+  "Gombe State",
+  "Imo State",
+  "Jigawa State",
+  "Kaduna State",
+  "Kano State",
+  "Katsina State",
+  "Kebbi State",
+  "Kogi State",
+  "Kwara State",
+  "Lagos State",
+  "Nasarawa State",
+  "Niger State",
+  "Ogun State",
+  "Ondo State",
+  "Osun State",
+  "Oyo State",
+  "Plateau State",
+  "Rivers State",
+  "Sokoto State",
+  "Taraba State",
+  "Yobe State",
+  "Zamfara State",
+  "Federal Capital Territory",
 ] as const;
 
 export const PROPERTY_CATEGORY_OPTIONS = [
@@ -122,17 +171,71 @@ export const BHK_OPTIONS = [
   { value: "na", label: "Not applicable" },
 ] as const;
 
+export const ROOM_COUNT_OPTIONS = [
+  { value: "0", label: "None" },
+  { value: "1", label: "1" },
+  { value: "2", label: "2" },
+  { value: "3", label: "3" },
+  { value: "4", label: "4" },
+  { value: "5", label: "5+" },
+] as const;
+
+export const AMENITY_GROUPS = [
+  {
+    label: "Power",
+    options: [
+      { slug: "reliable-electricity", label: "Reliable electricity" },
+      { slug: "24-hour-electricity", label: "24-hour power" },
+      { slug: "generator", label: "Generator" },
+      { slug: "inverter", label: "Inverter" },
+      { slug: "prepaid-meter", label: "Prepaid meter" },
+    ],
+  },
+  {
+    label: "Water & internet",
+    options: [
+      { slug: "borehole-water", label: "Borehole water" },
+      { slug: "24-hour-water", label: "24-hour water" },
+      { slug: "treated-water", label: "Treated water" },
+      { slug: "reliable-internet", label: "Reliable internet" },
+      { slug: "fiber-internet", label: "Fiber internet" },
+    ],
+  },
+  {
+    label: "Property amenities",
+    options: [
+      { slug: "security", label: "Security" },
+      { slug: "cctv", label: "CCTV" },
+      { slug: "gated-estate", label: "Gated estate" },
+      { slug: "parking", label: "Parking" },
+      { slug: "furnished", label: "Furnished" },
+      { slug: "air-conditioning", label: "Air conditioning" },
+      { slug: "fitted-kitchen", label: "Fitted kitchen" },
+      { slug: "swimming-pool", label: "Swimming pool" },
+      { slug: "elevator", label: "Elevator" },
+      { slug: "pet-friendly", label: "Pet friendly" },
+    ],
+  },
+] as const;
+
 export function createEmptyListingDraft(): ListingDraft {
   return {
     city: "",
     otherCity: "",
+    otherState: "",
     propertyCategory: "",
     adType: "",
     homeType: "",
+    ownerName: "",
+    area: "",
+    exactAddress: "",
     apartmentName: "",
     bhk: "",
+    bathrooms: "",
+    toilets: "",
     expectedRent: "",
     maintenance: "",
+    amenities: [],
   };
 }
 
@@ -166,6 +269,84 @@ export function resolveCityName(draft: Pick<ListingDraft, "city" | "otherCity">)
   return NIGERIAN_CITIES.find((city) => city.value === draft.city)?.label ?? "";
 }
 
+export function resolveStateName(draft: Pick<ListingDraft, "city" | "otherState">): string {
+  if (draft.city === OTHER_CITY_VALUE) {
+    return draft.otherState;
+  }
+
+  return NIGERIAN_CITIES.find((city) => city.value === draft.city)?.state ?? "";
+}
+
+export function propertyTypeForDraft(
+  draft: Pick<ListingDraft, "propertyCategory" | "homeType">,
+):
+  | "apartment"
+  | "house"
+  | "duplex"
+  | "bungalow"
+  | "land"
+  | "commercial"
+  | "other" {
+  if (draft.propertyCategory === "land") return "land";
+  if (draft.propertyCategory === "commercial") return "commercial";
+  if (draft.homeType === "duplex") return "duplex";
+  if (draft.homeType === "bungalow") return "bungalow";
+  if (["apartment", "self-contained", "studio", "penthouse"].includes(draft.homeType)) {
+    return "apartment";
+  }
+  if (["detached-house", "semi-detached-house", "terraced-house"].includes(draft.homeType)) {
+    return "house";
+  }
+  if (draft.homeType === "land-plot") return "land";
+  if (["office-space", "shop", "warehouse"].includes(draft.homeType)) return "commercial";
+  return "other";
+}
+
+export function purposeForDraft(draft: Pick<ListingDraft, "adType">): "rent" | "sale" {
+  return draft.adType === "resale" ? "sale" : "rent";
+}
+
+export function bedroomCount(value: string): number | null {
+  if (value === "na" || value === "") return null;
+  if (value === "5+") return 5;
+  const count = Number(value);
+  return Number.isInteger(count) && count > 0 ? count : null;
+}
+
+export function roomCount(value: string): number | null {
+  if (value === "0") return 0;
+  if (value === "5+") return 5;
+  const count = Number(value);
+  return Number.isInteger(count) && count > 0 ? count : null;
+}
+
+export function listingTitle(draft: ListingDraft): string {
+  const beds = bedroomCount(draft.bhk);
+  const homeType = homeTypeLabel(draft.homeType).toLowerCase();
+  const typeLabel = draft.bhk === "na" ? homeType : `${beds ?? 0}-bedroom ${homeType}`;
+  const purpose = purposeForDraft(draft) === "sale" ? "for sale" : "for rent";
+  const propertyName = draft.apartmentName.trim();
+  return `${propertyName ? `${propertyName} — ` : ""}${typeLabel} ${purpose} in ${resolveCityName(draft)}`;
+}
+
+export function listingDescription(draft: ListingDraft): string {
+  const place = draft.area.trim()
+    ? `${draft.area.trim()}, ${resolveCityName(draft)}`
+    : resolveCityName(draft);
+  const amenities = draft.amenities.map(amenityLabel);
+  const featureCopy = amenities.length ? ` Features include ${amenities.join(", ")}.` : "";
+  return `${listingTitle(draft)}. Located in ${place}, ${resolveStateName(draft)}.${featureCopy}`;
+}
+
+export function amenityLabel(slug: string): string {
+  for (const group of AMENITY_GROUPS) {
+    const amenity = group.options.find((option) => option.slug === slug);
+    if (amenity) return amenity.label;
+  }
+
+  return slug;
+}
+
 export function categoryLabel(value: ListingCategory | ""): string {
   return PROPERTY_CATEGORY_OPTIONS.find((option) => option.value === value)?.label ?? "";
 }
@@ -186,7 +367,11 @@ export function isStepValid(step: ListingStep, draft: ListingDraft): boolean {
   switch (step) {
     case 1: {
       if (draft.city === OTHER_CITY_VALUE) {
-        return draft.otherCity.trim().length >= 2;
+        return (
+          draft.otherCity.trim().length >= 2 &&
+          !hasPublicContactDetails(draft.otherCity) &&
+          NIGERIAN_STATES.includes(draft.otherState as (typeof NIGERIAN_STATES)[number])
+        );
       }
       return NIGERIAN_CITIES.some((city) => city.value === draft.city);
     }
@@ -199,7 +384,12 @@ export function isStepValid(step: ListingStep, draft: ListingDraft): boolean {
       return (
         HOME_TYPE_OPTIONS.some((option) => option.value === draft.homeType) &&
         BHK_OPTIONS.some((option) => option.value === draft.bhk) &&
+        ROOM_COUNT_OPTIONS.some((option) => option.value === draft.bathrooms) &&
+        ROOM_COUNT_OPTIONS.some((option) => option.value === draft.toilets) &&
         isPositiveNaira(draft.expectedRent) &&
+        draft.exactAddress.trim().length >= 5 &&
+        !hasPublicContactDetails(draft.apartmentName) &&
+        !hasPublicContactDetails(draft.area) &&
         (draft.maintenance === "" || /^\d+$/.test(draft.maintenance))
       );
     case 4:
@@ -213,6 +403,12 @@ export function stepValidationMessage(step: ListingStep, draft: ListingDraft): s
       if (draft.city === OTHER_CITY_VALUE && draft.otherCity.trim().length < 2) {
         return "Enter the name of your city to continue.";
       }
+      if (draft.city === OTHER_CITY_VALUE && hasPublicContactDetails(draft.otherCity)) {
+        return "Remove phone numbers, emails or website links from the city field.";
+      }
+      if (draft.city === OTHER_CITY_VALUE && !NIGERIAN_STATES.includes(draft.otherState as (typeof NIGERIAN_STATES)[number])) {
+        return "Choose the state where your property is located.";
+      }
       return "Choose the city where your property is located to continue.";
     case 2:
       if (!PROPERTY_CATEGORY_OPTIONS.some((option) => option.value === draft.propertyCategory)) {
@@ -224,10 +420,22 @@ export function stepValidationMessage(step: ListingStep, draft: ListingDraft): s
         return "Select the home type.";
       }
       if (!BHK_OPTIONS.some((option) => option.value === draft.bhk)) {
-        return "Select the BHK for your property.";
+        return "Select the number of bedrooms.";
+      }
+      if (!ROOM_COUNT_OPTIONS.some((option) => option.value === draft.bathrooms)) {
+        return "Select the number of bathrooms.";
+      }
+      if (!ROOM_COUNT_OPTIONS.some((option) => option.value === draft.toilets)) {
+        return "Select the number of toilets.";
       }
       if (!isPositiveNaira(draft.expectedRent)) {
         return "Enter the expected rent in Naira as a whole number greater than zero.";
+      }
+      if (draft.exactAddress.trim().length < 5) {
+        return "Enter the property's exact address. It will stay private.";
+      }
+      if (hasPublicContactDetails(draft.apartmentName) || hasPublicContactDetails(draft.area)) {
+        return "Remove phone numbers, emails or website links from the public property name and area.";
       }
       return "Maintenance should be a whole number in Naira, or left blank.";
     case 4:

@@ -3,7 +3,11 @@
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useMemo, useState, type FormEvent } from "react";
-import { listPublishedProperties, type PublicProperty } from "@truestay/data-access";
+import {
+  listPublishedProperties,
+  listPublishedPropertyImages,
+  type PublicProperty,
+} from "@truestay/data-access";
 import { BottomNav } from "@/components/bottom-nav";
 import { HomePropertyCard } from "@/components/home-property-card";
 import {
@@ -63,7 +67,9 @@ const HOME_BILL_SERVICES = [
 export default function Home() {
   const router = useRouter();
   const [properties, setProperties] = useState<PublicProperty[]>([]);
+  const [propertyImages, setPropertyImages] = useState<Record<string, string>>({});
   const [feedState, setFeedState] = useState<FeedState>("loading");
+  const [mediaError, setMediaError] = useState("");
 
   const [searchMode, setSearchMode] = useState<PropertySearchMode>("rent");
   const [query, setQuery] = useState("");
@@ -116,10 +122,29 @@ export default function Home() {
     let active = true;
 
     listPublishedProperties(client, { limit: 24 })
-      .then((rows) => {
+      .then(async (rows) => {
         if (!active) return;
         setProperties(rows);
         setFeedState(rows.length ? "ready" : "empty");
+
+        if (rows.length === 0) return;
+
+        try {
+          const images = await listPublishedPropertyImages(
+            client,
+            rows.map((property) => property.id),
+          );
+          if (!active) return;
+          setPropertyImages(
+            images.reduce<Record<string, string>>((result, image) => {
+              if (!result[image.propertyId]) result[image.propertyId] = image.url;
+              return result;
+            }, {}),
+          );
+        } catch (error: unknown) {
+          console.error("Failed to load published property photos", error);
+          if (active) setMediaError("Property photos could not be loaded. Please refresh to try again.");
+        }
       })
       .catch((error: unknown) => {
         console.error("Failed to load published properties", error);
@@ -336,14 +361,9 @@ export default function Home() {
                 We couldn&apos;t load properties right now. Please try again shortly.
               </p>
             )}
-            {feedState === "empty" && (
-              <p className="hp-feed-message">
-                No published properties are available yet. New approved listings will appear here.
-              </p>
-            )}
-            {feedState === "ready" && visibleProperties.length === 0 && (
-              <p className="hp-feed-message">
-                No listings match this view. Try another purpose or search all properties.
+            {mediaError && visibleProperties.length > 0 && (
+              <p className="hp-feed-message hp-feed-error" role="alert">
+                {mediaError}
               </p>
             )}
           </div>
@@ -358,6 +378,7 @@ export default function Home() {
               {visibleProperties.map((property) => (
                 <HomePropertyCard
                   property={property}
+                  imageUrl={propertyImages[property.id]}
                   saved={savedIds.includes(property.id)}
                   onToggleSave={toggleSaved}
                   key={property.id}

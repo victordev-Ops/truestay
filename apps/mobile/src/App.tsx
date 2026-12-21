@@ -12,6 +12,7 @@ import {
   getOrRecoverProfileSummary,
   isAuthSessionMissingError,
   listPublishedProperties,
+  listPublishedPropertyImages,
   parseAuthCallbackUrl,
   requestPasswordReset,
   signInWithEmail,
@@ -140,7 +141,9 @@ export default function App() {
   const [signingOut, setSigningOut] = useState(false);
   const [notice, setNotice] = useState<Notice>(null);
   const [properties, setProperties] = useState<PublicProperty[]>([]);
+  const [propertyImages, setPropertyImages] = useState<Record<string, string>>({});
   const [feed, setFeed] = useState<Feed>("loading");
+  const [mediaError, setMediaError] = useState("");
   const [search, setSearch] = useState("");
   const [retryKey, setRetryKey] = useState(0);
 
@@ -380,12 +383,32 @@ export default function App() {
     let active = true;
 
     listPublishedProperties(client, { limit: 24 })
-      .then((rows) => {
+      .then(async (rows) => {
         if (!active) return;
         setProperties(rows);
         setFeed(rows.length ? "ready" : "empty");
+
+        if (rows.length === 0) return;
+
+        try {
+          const images = await listPublishedPropertyImages(
+            client,
+            rows.map((property) => property.id),
+          );
+          if (!active) return;
+          setPropertyImages(
+            images.reduce<Record<string, string>>((result, image) => {
+              if (!result[image.propertyId]) result[image.propertyId] = image.url;
+              return result;
+            }, {}),
+          );
+        } catch (error) {
+          console.error("Failed to load published property photos", error);
+          if (active) setMediaError("Property photos could not be loaded. Please try again later.");
+        }
       })
-      .catch(() => {
+      .catch((error: unknown) => {
+        console.error("Failed to load published properties", error);
         if (active) setFeed("error");
       });
 
@@ -1327,63 +1350,76 @@ export default function App() {
         </div>
       </section>
 
-      <section className="mobile-listings" id="available-properties" aria-live="polite">
-        <h2>Available properties</h2>
-        {feed === "loading" && <p className="mobile-feed-message">Loading properties…</p>}
-        {feed === "missing-config" && (
-          <p className="mobile-feed-message">
-            Property listings will appear here once the app is connected to Supabase.
-          </p>
-        )}
-        {feed === "error" && (
-          <p className="mobile-feed-message mobile-feed-error">
-            We couldn’t load properties right now. Please try again shortly.
-          </p>
-        )}
-        {feed === "empty" && (
-          <p className="mobile-feed-message">
-            No published properties are available yet. New approved listings will appear here.
-          </p>
-        )}
-        {feed === "ready" && !visible.length && (
-          <p className="mobile-feed-message">
-            No listings match “{search.trim()}”. Try another location or keyword.
-          </p>
-        )}
-
-        <div className="mobile-property-list">
-          {visible.map((property) => (
-            <article className="mobile-property-card" key={property.id}>
-              <div className="mobile-property-placeholder">
-                <span>{property.property_type.replaceAll("_", " ")}</span>
-              </div>
-              <div className="mobile-property-content">
-                <p className="mobile-property-location">
-                  {[property.area, property.city, property.state].filter(Boolean).join(", ") ||
-                    "Location available on request"}
-                </p>
-                <h3>{property.title}</h3>
-                <p className="mobile-property-description">
-                  {property.description || "Property details available on TrueStay."}
-                </p>
-                <strong>
-                  {price(property)}
-                  {property.purpose === "rent" ? " / rent" : " / sale"}
-                </strong>
-                <p className="mobile-property-meta">
-                  {property.bedrooms ?? "—"} beds · {property.bathrooms ?? "—"} baths ·{" "}
-                  {property.property_type.replaceAll("_", " ")}
-                </p>
-                <span>
-                  {property.authorization_status === "verified"
-                    ? "Authorization verified"
-                    : "Authorization not verified"}
-                </span>
-              </div>
-            </article>
-          ))}
+      {(feed === "loading" || feed === "missing-config" || feed === "error") && (
+        <div className="mobile-feed-status" aria-live="polite">
+          {feed === "loading" && <p className="mobile-feed-message">Loading properties…</p>}
+          {feed === "missing-config" && (
+            <p className="mobile-feed-message">
+              Property listings will appear here once the app is connected to Supabase.
+            </p>
+          )}
+          {feed === "error" && (
+            <p className="mobile-feed-message mobile-feed-error">
+              We couldn’t load properties right now. Please try again shortly.
+            </p>
+          )}
         </div>
-      </section>
+      )}
+
+      {visible.length > 0 && (
+        <section className="mobile-listings" id="available-properties" aria-live="polite">
+          <h2>Available properties</h2>
+          {mediaError && (
+            <p className="mobile-feed-message mobile-feed-error" role="alert">
+              {mediaError}
+            </p>
+          )}
+          <div className="mobile-property-list">
+            {visible.map((property) => (
+              <article className="mobile-property-card" key={property.id}>
+                <div
+                  className={`mobile-property-placeholder ${
+                    propertyImages[property.id] ? "has-image" : ""
+                  }`}
+                >
+                  {propertyImages[property.id] && (
+                    // eslint-disable-next-line @next/next/no-img-element
+                    <img
+                      className="mobile-property-image"
+                      src={propertyImages[property.id]}
+                      alt={property.title}
+                    />
+                  )}
+                  <span>{property.property_type.replaceAll("_", " ")}</span>
+                </div>
+                <div className="mobile-property-content">
+                  <p className="mobile-property-location">
+                    {[property.area, property.city, property.state].filter(Boolean).join(", ") ||
+                      "Location available on request"}
+                  </p>
+                  <h3>{property.title}</h3>
+                  <p className="mobile-property-description">
+                    {property.description || "Property details available on TrueStay."}
+                  </p>
+                  <strong>
+                    {price(property)}
+                    {property.purpose === "rent" ? " / rent" : " / sale"}
+                  </strong>
+                  <p className="mobile-property-meta">
+                    {property.bedrooms ?? "—"} beds · {property.bathrooms ?? "—"} baths ·{" "}
+                    {property.property_type.replaceAll("_", " ")}
+                  </p>
+                  <span>
+                    {property.authorization_status === "verified"
+                      ? "Authorization verified"
+                      : "Authorization not verified"}
+                  </span>
+                </div>
+              </article>
+            ))}
+          </div>
+        </section>
+      )}
     </main>
   );
 }
