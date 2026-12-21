@@ -11,6 +11,7 @@ import {
 import {
   isSelfServiceRole,
   hasPublicContactDetails,
+  roleCanManageProperties,
   validateUsername,
   type Database,
   type SelfServiceRole,
@@ -147,7 +148,7 @@ export interface PublishPropertyListingInput {
   photos: File[];
   onPhotoUploadStateChange?: (
     index: number,
-    state: "uploading" | "uploaded" | "failed",
+    state: "ready" | "uploading" | "uploaded" | "failed",
     details?: { path?: string; error?: string },
   ) => void;
 }
@@ -525,8 +526,50 @@ export async function listPublishedPropertyAmenities(
   return data ?? [];
 }
 
-function errorText(error: unknown): string {
-  return error instanceof Error ? error.message : "An unexpected error occurred.";
+type ListingPublishFailureCategory =
+  | "authentication"
+  | "authorization"
+  | "database"
+  | "storage";
+
+function errorCode(error: unknown): string | undefined {
+  if (typeof error !== "object" || error === null) return undefined;
+  if ("code" in error && typeof error.code === "string") return error.code;
+  if ("statusCode" in error && typeof error.statusCode === "string") return error.statusCode;
+  return undefined;
+}
+
+function listingPublishFailureMessage(
+  operation: string,
+  category: ListingPublishFailureCategory,
+  error: unknown,
+): string {
+  if (category === "authentication") {
+    return "Your sign-in could not be confirmed. Sign in again before publishing.";
+  }
+  if (category === "authorization") {
+    return "Publishing requires an authorized Agent or Landlord active role.";
+  }
+  if (category === "storage") {
+    const photoNumber = operation.match(/photo (\d+)/i)?.[1];
+    return `Photo${photoNumber ? ` ${photoNumber}` : ""} could not be uploaded to property storage. Your listing was not published; retry without reselecting your photos.`;
+  }
+  if (errorCode(error) === "42501") {
+    return `Database permission was denied while trying to ${operation}. Confirm your authorized Agent or Landlord role is active.`;
+  }
+  return `We couldn't ${operation}. Your listing was not published; please try again.`;
+}
+
+function logListingPublishFailure(
+  operation: string,
+  category: ListingPublishFailureCategory,
+  error: unknown,
+): void {
+  console.error("Property listing publish operation failed", {
+    operation,
+    category,
+    code: errorCode(error),
+  });
 }
 
 function makePropertySlug(title: string): string {
@@ -545,6 +588,14 @@ export async function publishPropertyListing(
   if (input.photos.length < 1 || input.photos.length > 6) {
     throw new Error("Add at least one photo and no more than six.");
   }
+  for (const [index, photo] of input.photos.entries()) {
+    if (!["image/jpeg", "image/png", "image/webp"].includes(photo.type)) {
+      throw new Error(`Photo ${index + 1} must be a JPG, PNG or WebP file.`);
+    }
+    if (photo.size <= 0 || photo.size > 10 * 1024 * 1024) {
+      throw new Error(`Photo ${index + 1} must be 10 MB or smaller.`);
+    }
+  }
   if (
     [input.title, input.description, input.city, input.state, input.area ?? ""].some(
       hasPublicContactDetails,
@@ -553,16 +604,39 @@ export async function publishPropertyListing(
     throw new Error("Remove phone numbers, emails or website links from public listing details.");
   }
 
-  const { data: authData, error: authError } = await client.auth.getUser();
-  if (authError) throw authError;
-  if (!authData.user) throw new Error("Sign in before publishing a property.");
-
-  const userId = authData.user.id;
-  const uploadedPaths: string[] = [];
+  const uploadedPaths: Array<{ path: string; photoIndex: number }> = [];
+  const attemptedPaths: string[] = [];
+  const failedPhotoIndexes = new Set<number>();
   let ownerPartyId: string | null = null;
   let propertyId: string | null = null;
+  let mediaRowsSaved = false;
+  let operation = "verify sign-in";
+  let category: ListingPublishFailureCategory = "authentication";
 
   try {
+    const { data: authData, error: authError } = await client.auth.getUser();
+    if (authError) throw authError;
+    if (!authData.user) throw new Error("No authenticated user.");
+
+    const userId = authData.user.id;
+    operation = "verify the active role";
+    category = "database";
+    const profile = await getOrRecoverProfileSummary(client, userId);
+    const activeRole = profile.active_role ?? profile.primary_role;
+    if (!roleCanManageProperties(activeRole)) {
+      category = "authorization";
+      throw new Error("The current active role cannot publish listings.");
+    }
+    if (
+      input.creatorRole !== activeRole ||
+      input.ownerIsCurrentUser !== (activeRole === "landlord")
+    ) {
+      category = "authorization";
+      throw new Error("The listing role changed before publishing.");
+    }
+
+    operation = "create the ownership record";
+    category = "database";
     const { data: ownerParty, error: ownerError } = await client
       .from("ownership_parties")
       .insert({
@@ -577,6 +651,7 @@ export async function publishPropertyListing(
     if (ownerError) throw ownerError;
     ownerPartyId = ownerParty.id;
 
+    operation = "create the property draft";
     const { data: property, error: propertyError } = await client
       .from("properties")
       .insert({
@@ -604,6 +679,7 @@ export async function publishPropertyListing(
     propertyId = property.id;
 
     if (input.creatorRole === "agent") {
+      operation = "create the agent representative record";
       const { error: representativeError } = await client
         .from("property_representatives")
         .insert({
@@ -618,6 +694,7 @@ export async function publishPropertyListing(
       if (representativeError) throw representativeError;
     }
 
+    operation = "save private property details";
     const { error: privateDetailsError } = await client
       .from("property_private_details")
       .insert({
@@ -628,6 +705,7 @@ export async function publishPropertyListing(
     if (privateDetailsError) throw privateDetailsError;
 
     if (input.amenitySlugs.length > 0) {
+      operation = "load the selected amenities";
       const { data: amenities, error: amenitiesError } = await client
         .from("amenities")
         .select("id, slug")
@@ -638,6 +716,7 @@ export async function publishPropertyListing(
         throw new Error("Some selected amenities are unavailable. Refresh and try again.");
       }
 
+      operation = "save property amenities";
       const { error: propertyAmenitiesError } = await client
         .from("property_amenities")
         .insert(
@@ -653,15 +732,11 @@ export async function publishPropertyListing(
     const mediaRows: Database["public"]["Tables"]["property_media"]["Insert"][] = [];
 
     for (const [position, photo] of input.photos.entries()) {
-      if (!["image/jpeg", "image/png", "image/webp"].includes(photo.type)) {
-        throw new Error("Photos must be JPG, PNG or WebP files.");
-      }
-      if (photo.size <= 0 || photo.size > 10 * 1024 * 1024) {
-        throw new Error("Each photo must be smaller than 10 MB.");
-      }
-
       const extension = photo.type === "image/jpeg" ? "jpg" : photo.type.slice("image/".length);
       const requestedPath = `${property.id}/${crypto.randomUUID()}.${extension}`;
+      attemptedPaths.push(requestedPath);
+      operation = `upload photo ${position + 1}`;
+      category = "storage";
       input.onPhotoUploadStateChange?.(position, "uploading");
       let storagePath: string;
       try {
@@ -674,13 +749,15 @@ export async function publishPropertyListing(
 
         if (uploadError) throw uploadError;
         storagePath = uploadedFile.path;
-        uploadedPaths.push(storagePath);
+        uploadedPaths.push({ path: storagePath, photoIndex: position });
+        if (storagePath !== requestedPath) attemptedPaths.push(storagePath);
         if (storagePath !== requestedPath) {
           throw new Error("The uploaded property photo returned an unexpected storage path.");
         }
       } catch (uploadError) {
+        failedPhotoIndexes.add(position);
         input.onPhotoUploadStateChange?.(position, "failed", {
-          error: errorText(uploadError),
+          error: listingPublishFailureMessage(operation, "storage", uploadError),
         });
         throw uploadError;
       }
@@ -699,10 +776,15 @@ export async function publishPropertyListing(
     }
 
     if (mediaRows.length > 0) {
+      operation = "save property image records";
+      category = "database";
       const { error: mediaError } = await client.from("property_media").insert(mediaRows);
       if (mediaError) throw mediaError;
+      mediaRowsSaved = true;
     }
 
+    operation = "publish the property";
+    category = "database";
     const { data: published, error: publishError } = await client
       .from("properties")
       .update({ status: "published" })
@@ -711,6 +793,7 @@ export async function publishPropertyListing(
       .single();
 
     if (publishError) {
+      operation = "confirm the property's publish status";
       const { data: current, error: statusError } = await client
         .from("properties")
         .select("id, slug, status")
@@ -721,10 +804,13 @@ export async function publishPropertyListing(
         return { id: current.id, slug: current.slug };
       }
 
+      operation = "publish the property";
       throw publishError;
     }
     return { id: published.id, slug: published.slug };
   } catch (error) {
+    logListingPublishFailure(operation, category, error);
+    const failureMessage = listingPublishFailureMessage(operation, category, error);
     const cleanupFailures: string[] = [];
     let cleanupAllowed = true;
     let propertyDeleted = propertyId === null;
@@ -738,33 +824,61 @@ export async function publishPropertyListing(
           .maybeSingle();
 
         if (statusError) {
-          cleanupFailures.push(statusError.message);
+          console.error("Property listing cleanup operation failed", {
+            operation: "check draft status",
+            code: errorCode(statusError),
+          });
+          cleanupFailures.push("the draft status could not be confirmed");
           cleanupAllowed = false;
         } else if (current?.status === "published") {
-          cleanupFailures.push("The listing may already be live; check property search before retrying");
+          cleanupFailures.push("the listing may already be live; check property search before retrying");
           cleanupAllowed = false;
         } else if (!current) {
           propertyDeleted = true;
         }
       } catch (statusError) {
-        cleanupFailures.push(errorText(statusError));
+        console.error("Property listing cleanup operation failed", {
+          operation: "check draft status",
+          code: errorCode(statusError),
+        });
+        cleanupFailures.push("the draft status could not be confirmed");
         cleanupAllowed = false;
       }
     }
 
     if (cleanupAllowed) {
-      if (uploadedPaths.length > 0 && propertyId) {
+      let storageCleanupSucceeded = true;
+      if (attemptedPaths.length > 0 && propertyId) {
         try {
           const { error: storageCleanupError } = await client.storage
             .from("property-media")
-            .remove(uploadedPaths);
-          if (storageCleanupError) cleanupFailures.push(storageCleanupError.message);
+            .remove(attemptedPaths);
+          if (storageCleanupError) {
+            storageCleanupSucceeded = false;
+            console.error("Property listing cleanup operation failed", {
+              operation: "remove uploaded storage objects",
+              code: errorCode(storageCleanupError),
+            });
+            cleanupFailures.push("uploaded images could not be removed; the draft was retained");
+          } else {
+            for (const uploaded of uploadedPaths) {
+              if (!failedPhotoIndexes.has(uploaded.photoIndex)) {
+                input.onPhotoUploadStateChange?.(uploaded.photoIndex, "ready");
+              }
+            }
+          }
         } catch (storageCleanupError) {
-          cleanupFailures.push(errorText(storageCleanupError));
+          storageCleanupSucceeded = false;
+          console.error("Property listing cleanup operation failed", {
+            operation: "remove uploaded storage objects",
+            code: errorCode(storageCleanupError),
+          });
+          cleanupFailures.push("uploaded images could not be removed; the draft was retained");
         }
       }
 
-      if (propertyId) {
+      if (propertyId && storageCleanupSucceeded) {
+        let propertyCleanupFailed = false;
         try {
           const { data: deleted, error: propertyCleanupError } = await client
             .from("properties")
@@ -772,15 +886,53 @@ export async function publishPropertyListing(
             .eq("id", propertyId)
             .select("id")
             .maybeSingle();
-          if (propertyCleanupError) cleanupFailures.push(propertyCleanupError.message);
-          else {
+          if (propertyCleanupError) {
+            propertyCleanupFailed = true;
+            console.error("Property listing cleanup operation failed", {
+              operation: "delete incomplete property draft",
+              code: errorCode(propertyCleanupError),
+            });
+            cleanupFailures.push("the incomplete property draft could not be removed");
+          } else {
             propertyDeleted = propertyDeleted || Boolean(deleted);
             if (!propertyDeleted) {
+              propertyCleanupFailed = true;
+              console.error("Property listing cleanup operation failed", {
+                operation: "delete incomplete property draft",
+                code: undefined,
+              });
               cleanupFailures.push("The incomplete draft could not be removed from your listings");
             }
           }
         } catch (propertyCleanupError) {
-          cleanupFailures.push(errorText(propertyCleanupError));
+          propertyCleanupFailed = true;
+          console.error("Property listing cleanup operation failed", {
+            operation: "delete incomplete property draft",
+            code: errorCode(propertyCleanupError),
+          });
+          cleanupFailures.push("the incomplete property draft could not be removed");
+        }
+
+        if (propertyCleanupFailed && mediaRowsSaved) {
+          try {
+            const { error: mediaCleanupError } = await client
+              .from("property_media")
+              .delete()
+              .eq("property_id", propertyId);
+            if (mediaCleanupError) {
+              console.error("Property listing cleanup operation failed", {
+                operation: "remove uncommitted property media records",
+                code: errorCode(mediaCleanupError),
+              });
+              cleanupFailures.push("uncommitted image records could not be removed");
+            }
+          } catch (mediaCleanupError) {
+            console.error("Property listing cleanup operation failed", {
+              operation: "remove uncommitted property media records",
+              code: errorCode(mediaCleanupError),
+            });
+            cleanupFailures.push("uncommitted image records could not be removed");
+          }
         }
       }
 
@@ -790,9 +942,19 @@ export async function publishPropertyListing(
             .from("ownership_parties")
             .delete()
             .eq("id", ownerPartyId);
-          if (ownerCleanupError) cleanupFailures.push(ownerCleanupError.message);
+          if (ownerCleanupError) {
+            console.error("Property listing cleanup operation failed", {
+              operation: "delete unused ownership record",
+              code: errorCode(ownerCleanupError),
+            });
+            cleanupFailures.push("the unused ownership record could not be removed");
+          }
         } catch (ownerCleanupError) {
-          cleanupFailures.push(errorText(ownerCleanupError));
+          console.error("Property listing cleanup operation failed", {
+            operation: "delete unused ownership record",
+            code: errorCode(ownerCleanupError),
+          });
+          cleanupFailures.push("the unused ownership record could not be removed");
         }
       }
     }
@@ -800,9 +962,7 @@ export async function publishPropertyListing(
     const cleanupNote = cleanupFailures.length
       ? ` Cleanup also needs attention: ${cleanupFailures.join("; ")}.`
       : "";
-    throw new Error(`The listing was not published: ${errorText(error)}.${cleanupNote}`, {
-      cause: error,
-    });
+    throw new Error(`${failureMessage}${cleanupNote}`, { cause: error });
   }
 }
 

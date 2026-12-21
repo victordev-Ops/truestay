@@ -27,12 +27,10 @@ import {
 } from "@/components/icons";
 import {
   AD_TYPE_OPTIONS,
-  ACCEPTED_IMAGE_TYPES,
   AMENITY_GROUPS,
   BHK_OPTIONS,
   HOME_TYPE_OPTIONS,
   LISTING_STEPS,
-  MAX_IMAGE_SIZE_BYTES,
   MEDIA_SLOT_COUNT,
   NIGERIAN_CITIES,
   NIGERIAN_STATES,
@@ -51,6 +49,7 @@ import {
   homeTypeLabel,
   isPositiveNaira,
   isStepValid,
+  listingImageValidationError,
   listingDescription,
   listingTitle,
   propertyTypeForDraft,
@@ -108,6 +107,7 @@ export function ListingFlowClient() {
 
   const inputRefs = useRef<Array<HTMLInputElement | null>>([]);
   const createdUrls = useRef<Set<string>>(new Set());
+  const publishingRef = useRef(false);
 
   useEffect(() => {
     window.scrollTo({ top: 0, behavior: "smooth" });
@@ -197,6 +197,8 @@ export function ListingFlowClient() {
   }
 
   async function handlePublish() {
+    if (publishingRef.current) return;
+
     for (const candidate of [1, 2, 3] as const) {
       if (!isStepValid(candidate, draft)) {
         setStep(candidate);
@@ -234,6 +236,7 @@ export function ListingFlowClient() {
     }
 
     setError("");
+    publishingRef.current = true;
     setPublishing(true);
     const photoSlotIndexes = media.flatMap((item, index) => (item ? [index] : []));
     setMedia((current) =>
@@ -282,19 +285,13 @@ export function ListingFlowClient() {
       setPublishedSlug(result.slug);
       setSubmitted(true);
     } catch (publishError) {
-      setMedia((current) =>
-        current.map((item) =>
-          item && item.status !== "error"
-            ? { ...item, status: "ready", storagePath: undefined, error: undefined }
-            : item,
-        ),
-      );
       setError(
         publishError instanceof Error
           ? publishError.message
           : "We couldn't publish your property. Please try again.",
       );
     } finally {
+      publishingRef.current = false;
       setPublishing(false);
     }
   }
@@ -309,19 +306,11 @@ export function ListingFlowClient() {
     event.target.value = "";
     if (!file) return;
 
-    if (!ACCEPTED_IMAGE_TYPES.some((type) => type === file.type)) {
+    const validationError = listingImageValidationError(file);
+    if (validationError) {
       setMediaSlotErrors((current) =>
         current.map((message, itemIndex) =>
-          itemIndex === index ? "Choose a JPG, PNG or WebP image." : message,
-        ),
-      );
-      return;
-    }
-
-    if (file.size <= 0 || file.size > MAX_IMAGE_SIZE_BYTES) {
-      setMediaSlotErrors((current) =>
-        current.map((message, itemIndex) =>
-          itemIndex === index ? "Each image must be smaller than 10 MB." : message,
+          itemIndex === index ? validationError : message,
         ),
       );
       return;

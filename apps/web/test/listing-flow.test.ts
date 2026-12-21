@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { hasPublicContactDetails } from "@truestay/types";
 import {
   MEDIA_SLOT_COUNT,
+  MAX_IMAGE_SIZE_BYTES,
   AMENITY_GROUPS,
   NIGERIAN_CITIES,
   NIGERIAN_STATES,
@@ -10,6 +11,7 @@ import {
   bedroomCount,
   createEmptyListingDraft,
   digitsOnly,
+  listingImageValidationError,
   listingDescription,
   listingTitle,
   formatNaira,
@@ -26,6 +28,24 @@ import {
 
 test("media flow exposes a six-card upload grid", () => {
   assert.equal(MEDIA_SLOT_COUNT, 6);
+});
+
+test("listing photos accept supported formats up to 10 MB and reject other files", () => {
+  assert.equal(listingImageValidationError({ type: "image/jpeg", size: 1 }), null);
+  assert.equal(listingImageValidationError({ type: "image/png", size: 1 }), null);
+  assert.equal(
+    listingImageValidationError({ type: "image/webp", size: MAX_IMAGE_SIZE_BYTES }),
+    null,
+  );
+  assert.match(
+    listingImageValidationError({ type: "image/gif", size: 1 }) ?? "",
+    /JPG, PNG or WebP/,
+  );
+  assert.match(
+    listingImageValidationError({ type: "image/jpeg", size: MAX_IMAGE_SIZE_BYTES + 1 }) ?? "",
+    /10 MB or smaller/,
+  );
+  assert.match(listingImageValidationError({ type: "image/jpeg", size: 0 }) ?? "", /10 MB/);
 });
 
 test("digitsOnly and Naira formatting avoid floating-point arithmetic", () => {

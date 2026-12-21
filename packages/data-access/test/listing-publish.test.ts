@@ -1,0 +1,310 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import {
+  listPublishedPropertyImages,
+  publishPropertyListing,
+  type PublishPropertyListingInput,
+  type TrueStaySupabaseClient,
+} from "../src/client.ts";
+
+type MockOptions = {
+  failUploadAt?: number;
+  failMediaInsert?: boolean;
+  failRemove?: boolean;
+};
+
+function listingInput(photos: File[]): PublishPropertyListingInput {
+  return {
+    ownerName: "Property owner",
+    ownerIsCurrentUser: false,
+    creatorRole: "agent",
+    purpose: "rent",
+    propertyType: "apartment",
+    title: "Two bedroom apartment for rent in Lagos",
+    description: "Two bedroom apartment for rent in Lagos. Located in Lekki, Lagos State.",
+    priceMinor: 25_000_000,
+    maintenanceFeeMinor: null,
+    bedrooms: 2,
+    bathrooms: 1,
+    toilets: 1,
+    state: "Lagos State",
+    city: "Lagos",
+    area: "Lekki",
+    exactAddress: "12 Example Road",
+    amenitySlugs: ["parking"],
+    photos,
+  };
+}
+
+function createMockClient(options: MockOptions = {}) {
+  const events: string[] = [];
+  const uploadPaths: string[] = [];
+  const removeCalls: string[][] = [];
+  const insertedMediaRows: Array<Record<string, unknown>> = [];
+  let uploadCount = 0;
+
+  function makeQuery(table: string) {
+    let result: { data: unknown; error: unknown } = {
+      data:
+        table === "profiles"
+          ? {
+              id: "agent-id",
+              full_name: "Agent",
+              username: null,
+              primary_role: "agent",
+              active_role: "agent",
+              avatar_path: null,
+            }
+          : table === "properties"
+            ? { id: "property-id", slug: "property-slug", status: "draft" }
+            : null,
+      error: null,
+    };
+
+    const query = {
+      insert(value: unknown) {
+        events.push(`${table}.insert`);
+        if (table === "ownership_parties") result = { data: { id: "party-id" }, error: null };
+        if (table === "properties") result = { data: { id: "property-id" }, error: null };
+        if (table === "property_media") {
+          insertedMediaRows.push(...(value as Array<Record<string, unknown>>));
+          if (options.failMediaInsert) {
+            result = { data: null, error: { code: "42501", message: "permission denied" } };
+          } else {
+            result = { data: null, error: null };
+          }
+        }
+        return query;
+      },
+      update() {
+        events.push(`${table}.update`);
+        result = {
+          data: { id: "property-id", slug: "property-slug", status: "published" },
+          error: null,
+        };
+        return query;
+      },
+      delete() {
+        events.push(`${table}.delete`);
+        result = { data: { id: "property-id" }, error: null };
+        return query;
+      },
+      select() {
+        return query;
+      },
+      eq() {
+        return query;
+      },
+      in() {
+        result = { data: [{ id: "parking-id", slug: "parking" }], error: null };
+        return query;
+      },
+      single() {
+        return Promise.resolve(result);
+      },
+      maybeSingle() {
+        return Promise.resolve(result);
+      },
+      then(
+        onFulfilled: (value: { data: unknown; error: unknown }) => unknown,
+        onRejected?: (reason: unknown) => unknown,
+      ) {
+        return Promise.resolve(result).then(onFulfilled, onRejected);
+      },
+    };
+
+    return query;
+  }
+
+  const client = {
+    auth: {
+      getUser: async () => ({ data: { user: { id: "agent-id" } }, error: null }),
+    },
+    from: makeQuery,
+    storage: {
+      from(bucket: string) {
+        return {
+          upload: async (path: string) => {
+            events.push(`${bucket}.upload`);
+            uploadCount += 1;
+            uploadPaths.push(path);
+            if (options.failUploadAt === uploadCount) {
+              return {
+                data: null,
+                error: { statusCode: "403", message: "storage permission denied" },
+              };
+            }
+            return { data: { path }, error: null };
+          },
+          remove: async (paths: string[]) => {
+            events.push(`${bucket}.remove`);
+            removeCalls.push(paths);
+            if (options.failRemove) {
+              return { data: null, error: { statusCode: "403", message: "delete denied" } };
+            }
+            return { data: paths.map((name) => ({ name })), error: null };
+          },
+        };
+      },
+    },
+  } as unknown as TrueStaySupabaseClient;
+
+  return { client, events, uploadPaths, removeCalls, insertedMediaRows };
+}
+
+function image(name: string): File {
+  return new File(["image data"], name, { type: "image/jpeg" });
+}
+
+test("publishing uploads every image before saving media paths and publishing", async () => {
+  const photos = Array.from({ length: 6 }, (_, index) => image(`photo-${index + 1}.jpg`));
+  const mock = createMockClient();
+
+  const result = await publishPropertyListing(mock.client, listingInput(photos));
+
+  assert.deepEqual(result, { id: "property-id", slug: "property-slug" });
+  assert.equal(mock.uploadPaths.length, 6);
+  assert.equal(mock.insertedMediaRows.length, 6);
+  assert.ok(mock.uploadPaths.every((path) => path.startsWith("property-id/")));
+  assert.equal(new Set(mock.uploadPaths).size, 6);
+  assert.deepEqual(
+    mock.insertedMediaRows.map((row) => row.storage_path),
+    mock.uploadPaths,
+  );
+  assert.ok(
+    mock.events.indexOf("property_media.insert") <
+      mock.events.indexOf("properties.update"),
+  );
+  assert.ok(
+    mock.events.lastIndexOf("property-media.upload") <
+      mock.events.indexOf("property_media.insert"),
+  );
+});
+
+test("a Storage failure prevents media insertion and publishing without consuming local files", async () => {
+  const photos = [image("front.jpg"), image("kitchen.jpg")];
+  const input = listingInput(photos);
+  const mock = createMockClient({ failUploadAt: 2 });
+  const statuses: Array<{ index: number; state: string }> = [];
+  input.onPhotoUploadStateChange = (index, state) => statuses.push({ index, state });
+
+  const originalError = console.error;
+  console.error = () => undefined;
+  try {
+    await assert.rejects(
+      publishPropertyListing(mock.client, input),
+      /Photo 2 could not be uploaded to property storage/,
+    );
+  } finally {
+    console.error = originalError;
+  }
+
+  assert.equal(input.photos[0], photos[0]);
+  assert.equal(input.photos[1], photos[1]);
+  assert.equal(mock.events.includes("property_media.insert"), false);
+  assert.equal(mock.events.includes("properties.update"), false);
+  assert.deepEqual(statuses.filter((status) => status.index === 0).at(-1), {
+    index: 0,
+    state: "ready",
+  });
+  assert.deepEqual(statuses.filter((status) => status.index === 1).at(-1), {
+    index: 1,
+    state: "failed",
+  });
+  assert.equal(mock.removeCalls.length, 1);
+});
+
+test("a media database permission failure is distinct and never publishes", async () => {
+  const mock = createMockClient({ failMediaInsert: true });
+  const originalError = console.error;
+  console.error = () => undefined;
+  try {
+    await assert.rejects(
+      publishPropertyListing(mock.client, listingInput([image("front.jpg")])),
+      /Database permission was denied while trying to save property image records/,
+    );
+  } finally {
+    console.error = originalError;
+  }
+
+  assert.equal(mock.events.includes("property_media.insert"), true);
+  assert.equal(mock.events.includes("properties.update"), false);
+  assert.equal(mock.removeCalls.length, 1);
+});
+
+test("a Storage cleanup failure retains the managed draft and uploaded state", async () => {
+  const mock = createMockClient({ failMediaInsert: true, failRemove: true });
+  const statuses: Array<{ index: number; state: string }> = [];
+  const input = listingInput([image("front.jpg")]);
+  input.onPhotoUploadStateChange = (index, state) => statuses.push({ index, state });
+  const originalError = console.error;
+  console.error = () => undefined;
+  try {
+    await assert.rejects(
+      publishPropertyListing(mock.client, input),
+      /uploaded images could not be removed; the draft was retained/,
+    );
+  } finally {
+    console.error = originalError;
+  }
+
+  assert.equal(mock.events.includes("properties.delete"), false);
+  assert.deepEqual(statuses.at(-1), { index: 0, state: "uploaded" });
+});
+
+test("public property image reads sign stable Storage paths from the public media view", async () => {
+  const paths = ["property-id/cover.webp", "property-id/kitchen.webp"];
+  let signedPaths: string[] = [];
+  let bucketName = "";
+  const rows = paths.map((storage_path, position) => ({
+    property_id: "property-id",
+    storage_path,
+    position,
+  }));
+  const query = {
+    select() {
+      return query;
+    },
+    in() {
+      return query;
+    },
+    order() {
+      return query;
+    },
+    then(onFulfilled: (value: { data: typeof rows; error: null }) => unknown) {
+      return Promise.resolve({ data: rows, error: null }).then(onFulfilled);
+    },
+  };
+  const client = {
+    from(table: string) {
+      assert.equal(table, "public_property_media");
+      return query;
+    },
+    storage: {
+      from(bucket: string) {
+        bucketName = bucket;
+        return {
+          createSignedUrls: async (storagePaths: string[]) => {
+            signedPaths = storagePaths;
+            return {
+              data: storagePaths.map((path) => ({
+                path,
+                signedUrl: `https://signed.invalid/${path}`,
+              })),
+              error: null,
+            };
+          },
+        };
+      },
+    },
+  } as unknown as TrueStaySupabaseClient;
+
+  const images = await listPublishedPropertyImages(client, ["property-id"]);
+
+  assert.equal(bucketName, "property-media");
+  assert.deepEqual(signedPaths, paths);
+  assert.deepEqual(
+    images.map((image) => image.url),
+    paths.map((path) => `https://signed.invalid/${path}`),
+  );
+});

@@ -38,6 +38,18 @@ export const MAX_NAIRA_DIGITS = 12;
 export const MAX_IMAGE_SIZE_BYTES = 10 * 1024 * 1024;
 export const ACCEPTED_IMAGE_TYPES = ["image/jpeg", "image/png", "image/webp"] as const;
 
+export function listingImageValidationError(file: Pick<File, "type" | "size">): string | null {
+  if (!ACCEPTED_IMAGE_TYPES.some((type) => type === file.type)) {
+    return "Choose a JPG, PNG or WebP image.";
+  }
+
+  if (file.size <= 0 || file.size > MAX_IMAGE_SIZE_BYTES) {
+    return "Each image must be 10 MB or smaller.";
+  }
+
+  return null;
+}
+
 export const LISTING_STEPS: readonly { id: ListingStep; label: string; title: string; description: string }[] = [
   {
     id: 1,
