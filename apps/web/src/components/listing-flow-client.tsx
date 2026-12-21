@@ -69,6 +69,9 @@ type MediaItem = {
   name: string;
   url: string;
   file: File;
+  status: "ready" | "uploading" | "uploaded" | "error";
+  storagePath?: string;
+  error?: string;
 };
 
 type CategoryIcon = typeof HomeIcon;
@@ -97,12 +100,18 @@ export function ListingFlowClient() {
   const [media, setMedia] = useState<(MediaItem | null)[]>(() =>
     Array.from({ length: MEDIA_SLOT_COUNT }, () => null),
   );
-  const [mediaError, setMediaError] = useState("");
+  const [mediaSlotErrors, setMediaSlotErrors] = useState<(string | null)[]>(() =>
+    Array.from({ length: MEDIA_SLOT_COUNT }, () => null),
+  );
   const [roleState, setRoleState] = useState<"checking" | "guest" | "allowed" | "wrong-role">("checking");
   const [activeRole, setActiveRole] = useState<UserRole | null>(null);
 
   const inputRefs = useRef<Array<HTMLInputElement | null>>([]);
   const createdUrls = useRef<Set<string>>(new Set());
+
+  useEffect(() => {
+    window.scrollTo({ top: 0, behavior: "smooth" });
+  }, [step]);
 
   useEffect(() => {
     const client = getSupabaseBrowserClient();
@@ -226,6 +235,12 @@ export function ListingFlowClient() {
 
     setError("");
     setPublishing(true);
+    const photoSlotIndexes = media.flatMap((item, index) => (item ? [index] : []));
+    setMedia((current) =>
+      current.map((item) =>
+        item ? { ...item, status: "ready", storagePath: undefined, error: undefined } : null,
+      ),
+    );
     try {
       const result = await publishPropertyListing(client, {
         ownerName: draft.ownerName.trim() || "Property owner",
@@ -247,10 +262,33 @@ export function ListingFlowClient() {
         exactAddress: draft.exactAddress,
         amenitySlugs: draft.amenities,
         photos: media.flatMap((item) => (item ? [item.file] : [])),
+        onPhotoUploadStateChange: (photoIndex, status, details) => {
+          const slotIndex = photoSlotIndexes[photoIndex];
+          if (slotIndex === undefined) return;
+          setMedia((current) =>
+            current.map((item, index) =>
+              index === slotIndex && item
+                ? {
+                    ...item,
+                    status: status === "failed" ? "error" : status,
+                    storagePath: details?.path,
+                    error: details?.error,
+                  }
+                : item,
+            ),
+          );
+        },
       });
       setPublishedSlug(result.slug);
       setSubmitted(true);
     } catch (publishError) {
+      setMedia((current) =>
+        current.map((item) =>
+          item && item.status !== "error"
+            ? { ...item, status: "ready", storagePath: undefined, error: undefined }
+            : item,
+        ),
+      );
       setError(
         publishError instanceof Error
           ? publishError.message
@@ -272,16 +310,26 @@ export function ListingFlowClient() {
     if (!file) return;
 
     if (!ACCEPTED_IMAGE_TYPES.some((type) => type === file.type)) {
-      setMediaError("Please choose a JPG, PNG or WebP image.");
+      setMediaSlotErrors((current) =>
+        current.map((message, itemIndex) =>
+          itemIndex === index ? "Choose a JPG, PNG or WebP image." : message,
+        ),
+      );
       return;
     }
 
     if (file.size <= 0 || file.size > MAX_IMAGE_SIZE_BYTES) {
-      setMediaError("Each image must be smaller than 10 MB.");
+      setMediaSlotErrors((current) =>
+        current.map((message, itemIndex) =>
+          itemIndex === index ? "Each image must be smaller than 10 MB." : message,
+        ),
+      );
       return;
     }
 
-    setMediaError("");
+    setMediaSlotErrors((current) =>
+      current.map((message, itemIndex) => (itemIndex === index ? null : message)),
+    );
     const nextUrl = URL.createObjectURL(file);
     createdUrls.current.add(nextUrl);
 
@@ -293,7 +341,9 @@ export function ListingFlowClient() {
 
     setMedia((current) =>
       current.map((item, itemIndex) =>
-        itemIndex === index ? { name: file.name, url: nextUrl, file } : item,
+        itemIndex === index
+          ? { name: file.name, url: nextUrl, file, status: "ready" }
+          : item,
       ),
     );
   }
@@ -306,6 +356,9 @@ export function ListingFlowClient() {
     }
 
     setMedia((current) => current.map((item, itemIndex) => (itemIndex === index ? null : item)));
+    setMediaSlotErrors((current) =>
+      current.map((message, itemIndex) => (itemIndex === index ? null : message)),
+    );
   }
 
   if (submitted) {
@@ -430,15 +483,7 @@ export function ListingFlowClient() {
           </Link>
           <p className="eyebrow">POST YOUR PROPERTY · FREE</p>
           <h1>List your property in four quick steps.</h1>
-          <p>
-            Pick the details, add photos and publish straight away. Your listing can go live before
-            property authorization is verified.
-          </p>
-          <p className="lf-hero-note">
-            <CheckShieldIcon width={16} height={16} />
-            Agents can list for a landlord who does not have a TrueStay account. The landlord&apos;s
-            name is optional, and the listing remains marked unverified until authorization is checked.
-          </p>
+          <p>Choose the details that help renters and buyers find your property.</p>
         </div>
       </section>
 
@@ -919,7 +964,9 @@ export function ListingFlowClient() {
                     const label = index === 0 ? "Cover photo" : `Photo ${index + 1}`;
                     return (
                       <div
-                        className={`lf-media-card ${item ? "has-image" : ""}`}
+                        className={`lf-media-card ${item ? "has-image" : ""} ${
+                          mediaSlotErrors[index] || item?.status === "error" ? "has-error" : ""
+                        }`}
                         key={index}
                       >
                         {item ? (
@@ -929,6 +976,7 @@ export function ListingFlowClient() {
                               className="lf-media-preview"
                               aria-label={`Replace ${label.toLowerCase()}: ${item.name}`}
                               onClick={() => openPicker(index)}
+                              disabled={publishing}
                             >
                               {/* eslint-disable-next-line @next/next/no-img-element */}
                               <img src={item.url} alt={`${label} preview: ${item.name}`} />
@@ -940,11 +988,21 @@ export function ListingFlowClient() {
                             {index === 0 && (
                               <span className="lf-media-cover">Cover</span>
                             )}
+                            <span
+                              className={`lf-media-status ${item.status}`}
+                              role={item.status === "error" ? "alert" : "status"}
+                            >
+                              {item.status === "ready" && "Ready to upload"}
+                              {item.status === "uploading" && "Uploading…"}
+                              {item.status === "uploaded" && "Uploaded"}
+                              {item.status === "error" && (item.error || "Upload failed")}
+                            </span>
                             <button
                               type="button"
                               className="lf-media-remove"
                               aria-label={`Remove ${label.toLowerCase()}`}
                               onClick={() => removeMedia(index)}
+                              disabled={publishing}
                             >
                               <TrashIcon width={15} height={15} />
                             </button>
@@ -955,6 +1013,7 @@ export function ListingFlowClient() {
                             className="lf-media-empty"
                             aria-label={`Upload ${label.toLowerCase()}`}
                             onClick={() => openPicker(index)}
+                            disabled={publishing}
                           >
                             <span className="lf-media-empty-icon" aria-hidden="true">
                               <PlusIcon width={20} height={20} />
@@ -971,20 +1030,20 @@ export function ListingFlowClient() {
                           type="file"
                           accept="image/jpeg,image/png,image/webp"
                           className="lf-file-input"
+                          disabled={publishing}
                           tabIndex={-1}
                           aria-hidden="true"
                           onChange={(event) => handleFileChange(index, event)}
                         />
+                        {mediaSlotErrors[index] && (
+                          <p className="lf-media-slot-error" role="alert">
+                            {mediaSlotErrors[index]}
+                          </p>
+                        )}
                       </div>
                     );
                   })}
                 </div>
-
-                {mediaError && (
-                  <p className="auth-alert auth-error lf-media-error" role="alert">
-                    {mediaError}
-                  </p>
-                )}
               </>
             )}
 
@@ -993,6 +1052,24 @@ export function ListingFlowClient() {
                 {error}
               </p>
             )}
+
+            <div className="lf-agent-marquee" role="status" aria-label="Agent listing information">
+              <span className="lf-agent-marquee-icon" aria-hidden="true">
+                <CheckShieldIcon width={15} height={15} />
+              </span>
+              <div className="lf-agent-marquee-window">
+                <div className="lf-agent-marquee-track">
+                  <span>
+                    Agents can list for a landlord without a TrueStay account. The landlord&apos;s name is
+                    optional.
+                  </span>
+                  <span aria-hidden="true">
+                    Agents can list for a landlord without a TrueStay account. The landlord&apos;s name is
+                    optional.
+                  </span>
+                </div>
+              </div>
+            </div>
 
             <div className="lf-actions">
               {step > 1 ? (

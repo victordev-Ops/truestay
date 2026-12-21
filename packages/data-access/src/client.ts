@@ -145,6 +145,11 @@ export interface PublishPropertyListingInput {
   exactAddress: string;
   amenitySlugs: string[];
   photos: File[];
+  onPhotoUploadStateChange?: (
+    index: number,
+    state: "uploading" | "uploaded" | "failed",
+    details?: { path?: string; error?: string },
+  ) => void;
 }
 
 export type PropertyContact =
@@ -657,19 +662,29 @@ export async function publishPropertyListing(
 
       const extension = photo.type === "image/jpeg" ? "jpg" : photo.type.slice("image/".length);
       const requestedPath = `${property.id}/${crypto.randomUUID()}.${extension}`;
-      const { data: uploadedFile, error: uploadError } = await client.storage
-        .from("property-media")
-        .upload(requestedPath, photo, {
-          contentType: photo.type,
-          upsert: false,
-        });
+      input.onPhotoUploadStateChange?.(position, "uploading");
+      let storagePath: string;
+      try {
+        const { data: uploadedFile, error: uploadError } = await client.storage
+          .from("property-media")
+          .upload(requestedPath, photo, {
+            contentType: photo.type,
+            upsert: false,
+          });
 
-      if (uploadError) throw uploadError;
-      const storagePath = uploadedFile.path;
-      uploadedPaths.push(storagePath);
-      if (storagePath !== requestedPath) {
-        throw new Error("The uploaded property photo returned an unexpected storage path.");
+        if (uploadError) throw uploadError;
+        storagePath = uploadedFile.path;
+        uploadedPaths.push(storagePath);
+        if (storagePath !== requestedPath) {
+          throw new Error("The uploaded property photo returned an unexpected storage path.");
+        }
+      } catch (uploadError) {
+        input.onPhotoUploadStateChange?.(position, "failed", {
+          error: errorText(uploadError),
+        });
+        throw uploadError;
       }
+      input.onPhotoUploadStateChange?.(position, "uploaded", { path: storagePath });
       // Persist the stable private-bucket path; signed URLs expire and are generated on reads.
       mediaRows.push({
         property_id: property.id,
