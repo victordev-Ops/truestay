@@ -102,6 +102,7 @@ h1, h2, h3, h4 { margin: 0; font-family: var(--font-display); font-weight: 600; 
   backdrop-filter: blur(14px);
 }
 .site-header-inner {
+  position: relative;
   width: min(100%, 1180px);
   height: 64px;
   margin: 0 auto;
@@ -134,6 +135,23 @@ h1, h2, h3, h4 { margin: 0; font-family: var(--font-display); font-weight: 600; 
 .header-desktop-only { display: inline-flex; align-items: center; }
 .header-signin { padding: 8px 9px; font-size: 13px; font-weight: 600; color: var(--navy); }
 .header-signin:hover { color: var(--primary); }
+.role-mode-toggle svg { transition: transform 0.35s ease; }
+.role-mode-toggle.is-landlord svg { transform: rotate(180deg); }
+.role-mode-status {
+  position: absolute;
+  top: calc(100% + 6px);
+  right: 12px;
+  z-index: 20;
+  margin: 0;
+  padding: 7px 10px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: #fff;
+  color: var(--navy);
+  font-size: 12px;
+  box-shadow: 0 5px 16px rgb(20 30 55 / 12%);
+}
+.role-mode-status.error { color: #a32020; }
 .header-cta {
   display: inline-flex;
   align-items: center;
@@ -275,7 +293,8 @@ h1, h2, h3, h4 { margin: 0; font-family: var(--font-display); font-weight: 600; 
 .drawer-user-copy { min-width: 0; display: grid; gap: 1px; }
 .drawer-user-copy strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13px; }
 .drawer-user-copy span { color: var(--muted); font-size: 11px; }
-.drawer-user-link { margin-left: auto; display: inline-flex; align-items: center; gap: 2px; color: var(--primary); font-size: 11px; font-weight: 700; }
+.drawer-user-link { margin-left: auto; display: inline-flex; align-items: center; gap: 4px; border: 0; background: transparent; color: var(--primary); font-size: 11px; font-weight: 700; cursor: pointer; }
+.drawer-user-link:disabled { opacity: 0.6; cursor: wait; }
 .drawer-guest { margin: 12px 12px 2px; padding: 12px; border: 1px solid var(--border); border-radius: 12px; background: #fff; }
 .drawer-guest p { margin: 0 0 10px; color: var(--muted); font-size: 12px; line-height: 1.5; }
 .drawer-guest-actions { display: flex; gap: 7px; }
@@ -1297,6 +1316,7 @@ a.module-card:hover { transform: translateY(-1px); border-color: rgba(224, 58, 4
 }
 @media (max-width: 560px) {
   .header-signin { display: none; }
+  .header-role-toggle { display: none; }
   .header-cta { min-height: 34px; padding: 0 10px; font-size: 10.5px; }
   .header-avatar { width: 32px; height: 32px; }
   .post-strip .btn { font-size: 12px; }

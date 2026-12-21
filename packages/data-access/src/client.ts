@@ -490,6 +490,10 @@ export async function listPublishedPropertyImages(
     (signedUrls ?? []).map((item) => [item.path, item.signedUrl]),
   );
 
+  if (media.some((item) => !urlByPath.get(item.storage_path))) {
+    throw new Error("Unable to create secure URLs for all published property photos.");
+  }
+
   return media.flatMap((item) => {
     const url = urlByPath.get(item.storage_path);
     return url
@@ -652,16 +656,21 @@ export async function publishPropertyListing(
       }
 
       const extension = photo.type === "image/jpeg" ? "jpg" : photo.type.slice("image/".length);
-      const storagePath = `${property.id}/${crypto.randomUUID()}.${extension}`;
-      const { error: uploadError } = await client.storage
+      const requestedPath = `${property.id}/${crypto.randomUUID()}.${extension}`;
+      const { data: uploadedFile, error: uploadError } = await client.storage
         .from("property-media")
-        .upload(storagePath, photo, {
+        .upload(requestedPath, photo, {
           contentType: photo.type,
           upsert: false,
         });
 
       if (uploadError) throw uploadError;
+      const storagePath = uploadedFile.path;
       uploadedPaths.push(storagePath);
+      if (storagePath !== requestedPath) {
+        throw new Error("The uploaded property photo returned an unexpected storage path.");
+      }
+      // Persist the stable private-bucket path; signed URLs expire and are generated on reads.
       mediaRows.push({
         property_id: property.id,
         storage_path: storagePath,

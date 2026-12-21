@@ -32,6 +32,7 @@ type PropertySearchProps = {
   maxPrice: string;
   onMaxPriceChange: (value: string) => void;
   onSubmit: (event: FormEvent<HTMLFormElement>) => void;
+  onQueryFocus?: () => void;
   onClear?: () => void;
   hasActiveFilters?: boolean;
 };
@@ -55,6 +56,7 @@ export function PropertySearch({
   maxPrice,
   onMaxPriceChange,
   onSubmit,
+  onQueryFocus,
   onClear,
   hasActiveFilters = false,
 }: PropertySearchProps) {
@@ -88,6 +90,7 @@ export function PropertySearch({
             type="search"
             value={query}
             onChange={(event) => onQueryChange(event.target.value)}
+            onFocus={onQueryFocus}
             placeholder="City, area or estate"
             autoComplete="off"
           />

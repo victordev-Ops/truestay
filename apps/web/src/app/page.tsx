@@ -201,8 +201,7 @@ export default function Home() {
     }
   }
 
-  function handleSearchSubmit(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
+  function getPropertiesSearchHref(focusSearch = false) {
     const params = new URLSearchParams();
 
     if (query.trim()) params.set("q", query.trim());
@@ -216,9 +215,15 @@ export default function Home() {
 
     if (bedrooms !== "all") params.set("bedrooms", bedrooms);
     if (maxPrice) params.set("max_price", maxPrice);
+    if (focusSearch) params.set("search_focus", "1");
 
     const search = params.toString();
-    router.push(`/properties${search ? `?${search}` : ""}`);
+    return `/properties${search ? `?${search}` : ""}`;
+  }
+
+  function handleSearchSubmit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    router.push(getPropertiesSearchHref());
   }
 
   function toggleSaved(id: string) {
@@ -329,6 +334,7 @@ export default function Home() {
             maxPrice={maxPrice}
             onMaxPriceChange={setMaxPrice}
             onSubmit={handleSearchSubmit}
+            onQueryFocus={() => router.push(getPropertiesSearchHref(true), { scroll: false })}
           />
 
           {cities.length > 0 && (

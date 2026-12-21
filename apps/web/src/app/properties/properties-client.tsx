@@ -36,6 +36,7 @@ export function PropertiesClient() {
     const nextType = params.get("type");
     const nextBedrooms = params.get("bedrooms");
     const nextMaxPrice = params.get("max_price");
+    const shouldFocusSearch = params.get("search_focus") === "1";
 
     if (nextType === "commercial") {
       setMode("commercial");
@@ -49,10 +50,23 @@ export function PropertiesClient() {
       if (nextType) setPropertyType(nextType);
     }
 
-    if (nextQuery) setQuery(nextQuery);
+    setQuery(nextQuery ?? "");
     if (nextBedrooms) setBedrooms(nextBedrooms);
     if (nextMaxPrice) setMaxPrice(nextMaxPrice);
     if (params.get("view") === "featured") setViewMode("featured");
+
+    if (shouldFocusSearch) {
+      params.delete("search_focus");
+      const search = params.toString();
+      window.history.replaceState(
+        null,
+        "",
+        `${window.location.pathname}${search ? `?${search}` : ""}`,
+      );
+      window.requestAnimationFrame(() => {
+        document.getElementById("properties-location")?.focus({ preventScroll: true });
+      });
+    }
   }, []);
 
   useEffect(() => {

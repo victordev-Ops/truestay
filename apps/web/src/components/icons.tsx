@@ -427,6 +427,17 @@ export function UsersIcon(props: IconProps) {
   );
 }
 
+export function ModeSwitchIcon(props: IconProps) {
+  return (
+    <Icon {...props}>
+      <path d="M20 7h-5V2" />
+      <path d="M20 7a8.5 8.5 0 0 0-14.8-2L4 7" />
+      <path d="M4 17h5v5" />
+      <path d="M4 17a8.5 8.5 0 0 0 14.8 2L20 17" />
+    </Icon>
+  );
+}
+
 export function TagIcon(props: IconProps) {
   return (
     <Icon {...props}>
