@@ -1,5 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import type { PublicProperty } from "@truestay/data-access";
 import {
   matchesRecentPropertySearch,
   readRecentPropertySearches,
@@ -64,7 +65,7 @@ test("recent search matching respects purpose, location, bedroom and price filte
     property_type: "apartment",
     bedrooms: 2,
     price_minor: 200_000_000,
-  };
+  } as PublicProperty;
 
   assert.equal(matchesRecentPropertySearch(property, search), true);
   assert.equal(matchesRecentPropertySearch({ ...property, purpose: "sale" }, search), false);
