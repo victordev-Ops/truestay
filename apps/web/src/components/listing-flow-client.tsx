@@ -150,6 +150,19 @@ export function ListingFlowClient() {
   }, []);
 
   useEffect(() => {
+    const activeUrls = new Set(
+      media.flatMap((item) => (item ? [item.url] : [])),
+    );
+    const urls = createdUrls.current;
+    urls.forEach((url) => {
+      if (!activeUrls.has(url)) {
+        URL.revokeObjectURL(url);
+        urls.delete(url);
+      }
+    });
+  }, [media]);
+
+  useEffect(() => {
     const urls = createdUrls.current;
     return () => {
       urls.forEach((url) => URL.revokeObjectURL(url));
@@ -296,9 +309,10 @@ export function ListingFlowClient() {
   }
 
   function handleFileChange(index: number, event: ChangeEvent<HTMLInputElement>) {
-    const file = event.target.files?.[0];
+    const input = event.currentTarget;
+    const file = input.files?.item(0) ?? null;
     // Reset so choosing the same file again still triggers a change event.
-    event.target.value = "";
+    input.value = "";
     if (!file) return;
 
     const validationError = listingImageValidationError(file);
@@ -311,18 +325,21 @@ export function ListingFlowClient() {
       return;
     }
 
-    setMediaSlotErrors((current) =>
-      current.map((message, itemIndex) => (itemIndex === index ? null : message)),
-    );
-    const nextUrl = URL.createObjectURL(file);
-    createdUrls.current.add(nextUrl);
-
-    const previous = media[index];
-    if (previous) {
-      URL.revokeObjectURL(previous.url);
-      createdUrls.current.delete(previous.url);
+    let nextUrl: string;
+    try {
+      nextUrl = URL.createObjectURL(file);
+    } catch {
+      setMediaSlotErrors((current) =>
+        current.map((message, itemIndex) =>
+          itemIndex === index
+            ? "This image couldn't be previewed. Choose another image and try again."
+            : message,
+        ),
+      );
+      return;
     }
 
+    createdUrls.current.add(nextUrl);
     setMedia((current) =>
       current.map((item, itemIndex) =>
         itemIndex === index
@@ -330,15 +347,12 @@ export function ListingFlowClient() {
           : item,
       ),
     );
+    setMediaSlotErrors((current) =>
+      current.map((message, itemIndex) => (itemIndex === index ? null : message)),
+    );
   }
 
   function removeMedia(index: number) {
-    const target = media[index];
-    if (target) {
-      URL.revokeObjectURL(target.url);
-      createdUrls.current.delete(target.url);
-    }
-
     setMedia((current) => current.map((item, itemIndex) => (itemIndex === index ? null : item)));
     setMediaSlotErrors((current) =>
       current.map((message, itemIndex) => (itemIndex === index ? null : message)),
