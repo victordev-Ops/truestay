@@ -3091,6 +3091,7 @@ a.module-card:hover { transform: translateY(-1px); border-color: rgba(224, 58, 4
 }
 .lf-media-card.has-error { border-color: var(--primary); }
 .lf-media-empty {
+  position: relative;
   flex: 1 1 auto;
   width: 100%;
   height: 100%;
@@ -3227,14 +3228,14 @@ a.module-card:hover { transform: translateY(-1px); border-color: rgba(224, 58, 4
 }
 .lf-file-input {
   position: absolute;
-  width: 1px;
-  height: 1px;
+  inset: 0;
+  z-index: 3;
+  width: 100%;
+  height: 100%;
   padding: 0;
-  margin: -1px;
-  overflow: hidden;
-  clip: rect(0 0 0 0);
-  white-space: nowrap;
-  border: 0;
+  margin: 0;
+  opacity: 0;
+  cursor: pointer;
 }
 .lf-error { margin-top: 14px; }
 

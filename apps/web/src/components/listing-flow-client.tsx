@@ -105,7 +105,6 @@ export function ListingFlowClient() {
   const [roleState, setRoleState] = useState<"checking" | "guest" | "allowed" | "wrong-role">("checking");
   const [activeRole, setActiveRole] = useState<UserRole | null>(null);
 
-  const inputRefs = useRef<Array<HTMLInputElement | null>>([]);
   const createdUrls = useRef<Set<string>>(new Set());
   const publishingRef = useRef(false);
 
@@ -294,10 +293,6 @@ export function ListingFlowClient() {
       publishingRef.current = false;
       setPublishing(false);
     }
-  }
-
-  function openPicker(index: number) {
-    inputRefs.current[index]?.click();
   }
 
   function handleFileChange(index: number, event: ChangeEvent<HTMLInputElement>) {
@@ -960,12 +955,9 @@ export function ListingFlowClient() {
                       >
                         {item ? (
                           <>
-                            <button
-                              type="button"
+                            <label
                               className="lf-media-preview"
                               aria-label={`Replace ${label.toLowerCase()}: ${item.name}`}
-                              onClick={() => openPicker(index)}
-                              disabled={publishing}
                             >
                               {/* eslint-disable-next-line @next/next/no-img-element */}
                               <img src={item.url} alt={`${label} preview: ${item.name}`} />
@@ -973,7 +965,14 @@ export function ListingFlowClient() {
                                 <ImageIcon width={14} height={14} />
                                 Replace
                               </span>
-                            </button>
+                              <input
+                                type="file"
+                                accept="image/jpeg,image/png,image/webp"
+                                className="lf-file-input"
+                                disabled={publishing}
+                                onChange={(event) => handleFileChange(index, event)}
+                              />
+                            </label>
                             {index === 0 && (
                               <span className="lf-media-cover">Cover</span>
                             )}
@@ -997,33 +996,25 @@ export function ListingFlowClient() {
                             </button>
                           </>
                         ) : (
-                          <button
-                            type="button"
+                          <label
                             className="lf-media-empty"
                             aria-label={`Upload ${label.toLowerCase()}`}
-                            onClick={() => openPicker(index)}
-                            disabled={publishing}
                           >
+                            <input
+                              type="file"
+                              accept="image/jpeg,image/png,image/webp"
+                              className="lf-file-input"
+                              disabled={publishing}
+                              onChange={(event) => handleFileChange(index, event)}
+                            />
                             <span className="lf-media-empty-icon" aria-hidden="true">
                               <PlusIcon width={20} height={20} />
                             </span>
                             <strong>{label}</strong>
-                            <span>Click to upload</span>
-                          </button>
+                            <span>Tap to upload</span>
+                          </label>
                         )}
 
-                        <input
-                          ref={(element) => {
-                            inputRefs.current[index] = element;
-                          }}
-                          type="file"
-                          accept="image/jpeg,image/png,image/webp"
-                          className="lf-file-input"
-                          disabled={publishing}
-                          tabIndex={-1}
-                          aria-hidden="true"
-                          onChange={(event) => handleFileChange(index, event)}
-                        />
                         {mediaSlotErrors[index] && (
                           <p className="lf-media-slot-error" role="alert">
                             {mediaSlotErrors[index]}
