@@ -1,5 +1,5 @@
 /// <reference types="vite/client" />
-import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
+import { useEffect, useMemo, useState, type FormEvent } from "react";
 import { App as CapacitorApp } from "@capacitor/app";
 import { Browser } from "@capacitor/browser";
 import { Capacitor } from "@capacitor/core";
@@ -13,8 +13,6 @@ import {
   exchangeAuthCode,
   getOrRecoverProfileSummary,
   isAuthSessionMissingError,
-  listPublishedProperties,
-  listPublishedPropertyImages,
   parseAuthCallbackUrl,
   requestPasswordReset,
   signInWithEmail,
@@ -25,14 +23,11 @@ import {
   type AsyncStorageAdapter,
   type EmailAuthOutcome,
   type ProfileSummary,
-  type PublicProperty,
 } from "@truestay/data-access";
 import {
   ONBOARDING_OPTIONS,
-  getRoleCapabilities,
   roleCanManageProperties,
   roleDisplayName,
-  roleWorkspaceInfo,
   type OnboardingOption,
   type SelfServiceRole,
   type UserRole,
@@ -42,19 +37,24 @@ import {
   MOBILE_SIGNUP_CONFIRMATION_MESSAGE,
 } from "./auth-copy";
 import { AccountSettings } from "./AccountSettings";
-import { AgentCRM } from "./AgentCRM";
 import { ListingFlow } from "./ListingFlow";
+import { BottomNav } from "./BottomNav";
+import { BillsView } from "./BillsView";
+import { DashboardView } from "./DashboardView";
+import { HomeView } from "./HomeView";
+import { ServiceCategoryView, ServicesView } from "./ModuleViews";
+import { PropertiesView } from "./PropertiesView";
+import { PropertyDetailView } from "./PropertyDetailView";
+import { SiteFooter } from "./SiteFooter";
+import { SiteHeader } from "./SiteHeader";
+import {
+  type AccountScreenId,
+  type Destination,
+  type PropertySearchParams,
+  type RootView,
+} from "./navigation";
 
-type View =
-  | "home"
-  | "listing"
-  | "login"
-  | "signup"
-  | "forgot"
-  | "reset"
-  | "onboarding"
-  | "account";
-type Feed = "loading" | "ready" | "empty" | "error" | "missing-config";
+type View = RootView;
 type AuthStatus =
   | "missing-config"
   | "loading-session"
@@ -86,24 +86,6 @@ const localAdapter: AsyncStorageAdapter = {
   removeItem: async (key) => window.localStorage.removeItem(key),
 };
 
-const billServices = [
-  { name: "Airtime", description: "Mobile top-up" },
-  { name: "Mobile data", description: "Data bundles" },
-  { name: "Electricity", description: "Prepaid & postpaid" },
-  { name: "Cable TV", description: "TV subscriptions" },
-];
-
-const homeServices = ["Plumbing", "Electrical", "Painting", "Cleaning", "Carpentry"];
-const HEADER_ROLE_OPTIONS: readonly SelfServiceRole[] = ["tenant", "agent", "landlord"];
-
-function price(property: PublicProperty) {
-  return new Intl.NumberFormat("en-NG", {
-    style: "currency",
-    currency: (property.currency || "NGN").trim(),
-    maximumFractionDigits: 0,
-  }).format(Number(property.price_minor) / 100);
-}
-
 function readDraft(): OnboardingOption["id"] | null {
   try {
     const value = window.localStorage.getItem(DRAFT_KEY);
@@ -118,7 +100,7 @@ function readDraft(): OnboardingOption["id"] | null {
 
 function GoogleMark() {
   return (
-    <svg className="mobile-auth-google-mark" viewBox="0 0 24 24" width="18" height="18" aria-hidden="true">
+    <svg className="auth-google-mark" viewBox="0 0 24 24" width="18" height="18" aria-hidden="true">
       <path fill="#4285F4" d="M23.49 12.27c0-.79-.07-1.54-.19-2.27H12v4.51h6.47a5.57 5.57 0 0 1-2.4 3.58v3h3.86c2.26-2.09 3.56-5.17 3.56-8.82Z" />
       <path fill="#34A853" d="M12 24c3.24 0 5.95-1.08 7.93-2.91l-3.86-3c-1.08.72-2.45 1.16-4.07 1.16-3.13 0-5.78-2.11-6.73-4.96H1.29v3.09A11.99 11.99 0 0 0 12 24Z" />
       <path fill="#FBBC05" d="M5.27 14.29A7.2 7.2 0 0 1 4.89 12c0-.8.14-1.57.38-2.29V6.62H1.29A11.99 11.99 0 0 0 0 12c0 1.94.46 3.77 1.29 5.38l3.98-3.09Z" />
@@ -154,16 +136,15 @@ export default function App() {
   const [busy, setBusy] = useState(false);
   const [signingOut, setSigningOut] = useState(false);
   const [notice, setNotice] = useState<Notice>(null);
-  const [properties, setProperties] = useState<PublicProperty[]>([]);
-  const [propertyImages, setPropertyImages] = useState<Record<string, string>>({});
-  const [feed, setFeed] = useState<Feed>("loading");
-  const [mediaError, setMediaError] = useState("");
-  const [search, setSearch] = useState("");
   const [retryKey, setRetryKey] = useState(0);
-  const [roleMenuOpen, setRoleMenuOpen] = useState(false);
-  const [switchingRole, setSwitchingRole] = useState<SelfServiceRole | null>(null);
-  const [roleMenuError, setRoleMenuError] = useState("");
-  const roleMenuRef = useRef<HTMLDivElement | null>(null);
+  const [propertySlug, setPropertySlug] = useState("");
+  const [serviceId, setServiceId] = useState("");
+  const [propertyParams, setPropertyParams] = useState<PropertySearchParams | undefined>(undefined);
+  const [propertiesKey, setPropertiesKey] = useState(0);
+  const [accountScreen, setAccountScreen] = useState<AccountScreenId>("settings");
+  const [accountKey, setAccountKey] = useState(0);
+  const [pendingSection, setPendingSection] = useState<string | null>(null);
+  const [homeScrollKey, setHomeScrollKey] = useState(0);
 
   const selected = ONBOARDING_OPTIONS.find((option) => option.id === selectedId) ?? null;
 
@@ -207,27 +188,19 @@ export default function App() {
     return nextProfile;
   }
 
-  async function switchHeaderRole(nextRole: SelfServiceRole) {
-    if (!client || !user || switchingRole) return;
-    if (nextRole === accountRole) {
-      setRoleMenuOpen(false);
-      setRoleMenuError("");
-      return;
-    }
-    setSwitchingRole(nextRole);
-    setRoleMenuError("");
+  async function switchHeaderRole(nextRole: SelfServiceRole): Promise<string | null> {
+    if (!client || !user) return "Account services are not available right now.";
+    if (nextRole === accountRole) return null;
     try {
       await activateSelfServiceRole(client, nextRole);
       await refreshProfile();
-      setRoleMenuOpen(false);
-      setSwitchingRole(null);
       setNotice({
         kind: "success",
         text: `You are now using TrueStay as ${roleDisplayName(nextRole)}.`,
       });
+      return null;
     } catch (error) {
-      setRoleMenuError(describeRoleManagementError(error));
-      setSwitchingRole(null);
+      return describeRoleManagementError(error);
     }
   }
 
@@ -269,26 +242,7 @@ export default function App() {
   }
 
   useEffect(() => {
-    if (!roleMenuOpen) return;
-    function handlePointerDown(event: MouseEvent) {
-      if (roleMenuRef.current && !roleMenuRef.current.contains(event.target as Node)) {
-        setRoleMenuOpen(false);
-      }
-    }
-    function handleKeyDown(event: KeyboardEvent) {
-      if (event.key === "Escape") setRoleMenuOpen(false);
-    }
-    document.addEventListener("mousedown", handlePointerDown);
-    document.addEventListener("keydown", handleKeyDown);
-    return () => {
-      document.removeEventListener("mousedown", handlePointerDown);
-      document.removeEventListener("keydown", handleKeyDown);
-    };
-  }, [roleMenuOpen]);
-
-  useEffect(() => {
     if (!client) {
-      setFeed("missing-config");
       setAuthStatus("missing-config");
       return;
     }
@@ -317,8 +271,6 @@ export default function App() {
         setProfile(null);
         setAccountRole(null);
         setAuthStatus("unauthenticated");
-        setRoleMenuOpen(false);
-        setRoleMenuError("");
         setView("home");
       }
     });
@@ -438,57 +390,6 @@ export default function App() {
     // The mobile client is stable for the life of the app.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [client, retryKey]);
-
-  useEffect(() => {
-    if (!client || view !== "home") return;
-
-    let active = true;
-
-    listPublishedProperties(client, { limit: 24 })
-      .then(async (rows) => {
-        if (!active) return;
-        setProperties(rows);
-        setFeed(rows.length ? "ready" : "empty");
-
-        if (rows.length === 0) return;
-
-        try {
-          const images = await listPublishedPropertyImages(
-            client,
-            rows.map((property) => property.id),
-          );
-          if (!active) return;
-          setPropertyImages(
-            images.reduce<Record<string, string>>((result, image) => {
-              if (!result[image.propertyId]) result[image.propertyId] = image.url;
-              return result;
-            }, {}),
-          );
-        } catch (error) {
-          console.error("Failed to load published property photos", error);
-          if (active) setMediaError("Property photos could not be loaded. Please try again later.");
-        }
-      })
-      .catch((error: unknown) => {
-        console.error("Failed to load published properties", error);
-        if (active) setFeed("error");
-      });
-
-    return () => {
-      active = false;
-    };
-  }, [client, view]);
-
-  const visible = useMemo(() => {
-    const query = search.trim().toLowerCase();
-    if (!query) return properties;
-
-    return properties.filter((property) =>
-      [property.title, property.city, property.area, property.state, property.description]
-        .filter(Boolean)
-        .some((value) => String(value).toLowerCase().includes(query)),
-    );
-  }, [properties, search]);
 
   async function googleLogin() {
     clearNotice();
@@ -709,12 +610,8 @@ export default function App() {
       setUser(null);
       setProfile(null);
       setAccountRole(null);
-      setRoleMenuOpen(false);
-      setRoleMenuError("");
       setAuthStatus("unauthenticated");
       setView("home");
-      setFeed("loading");
-      setProperties([]);
     } catch (error) {
       const errorNotice: Notice = {
         kind: "error",
@@ -734,20 +631,16 @@ export default function App() {
     setUser(null);
     setProfile(null);
     setAccountRole(null);
-    setRoleMenuOpen(false);
-    setRoleMenuError("");
     setEmail("");
     setAuthStatus("unauthenticated");
     setView("home");
-    setFeed("loading");
-    setProperties([]);
     setNotice({
       kind: "success",
       text: "Your TrueStay account has been deleted. You have been signed out.",
     });
   }
 
-  function openAuth(next: "login" | "signup" | "forgot") {
+  function openAuth(next: "login" | "signup" | "forgot" | "reset") {
     clearNotice();
     setPassword("");
     setConfirm("");
@@ -796,54 +689,201 @@ export default function App() {
     setView("listing");
   }
 
+  useEffect(() => {
+    if (view !== "home" || !pendingSection) return;
+    const timer = window.requestAnimationFrame(() => {
+      const target = document.getElementById(pendingSection);
+      if (target) {
+        target.scrollIntoView({ behavior: "smooth", block: "start" });
+      }
+    });
+    return () => window.cancelAnimationFrame(timer);
+  }, [view, pendingSection, homeScrollKey]);
+
+  useEffect(() => {
+    if (view === "home" && pendingSection) return;
+    window.scrollTo({ top: 0, left: 0 });
+  }, [view, propertiesKey, propertySlug, serviceId, pendingSection]);
+
+  function navigate(destination: Destination) {
+    clearNotice();
+    switch (destination.view) {
+      case "home":
+        setView("home");
+        setPendingSection(destination.section ?? null);
+        setHomeScrollKey((value) => value + 1);
+        break;
+      case "properties":
+        setPropertyParams(destination.params);
+        setPropertiesKey((value) => value + 1);
+        setView("properties");
+        break;
+      case "property":
+        setPropertySlug(destination.slug);
+        setView("property");
+        break;
+      case "services":
+        setView("services");
+        break;
+      case "service":
+        setServiceId(destination.id);
+        setView("service");
+        break;
+      case "bills":
+        setView("bills");
+        break;
+      case "dashboard":
+        setView("dashboard");
+        break;
+      case "listing":
+        handlePostProperty();
+        break;
+      case "account":
+        setAccountScreen(destination.screen ?? "settings");
+        setAccountKey((value) => value + 1);
+        setView("account");
+        break;
+      case "login":
+      case "signup":
+      case "forgot":
+      case "reset":
+        openAuth(destination.view);
+        break;
+      case "onboarding":
+        setView("onboarding");
+        break;
+    }
+  }
+
+  function headerRetry() {
+    if (user) void retryProfile();
+    else setRetryKey((value) => value + 1);
+  }
+
+  function activeHeaderId(): string {
+    if (view === "home") {
+      if (pendingSection === "home-services") return "home-services";
+      if (pendingSection === "help") return "help";
+      if (pendingSection === "about") return "about";
+      return "home";
+    }
+    if (view === "property") return "properties";
+    if (view === "properties") {
+      if (propertyParams?.featured) return "featured";
+      if (propertyParams?.mode === "sale") return "buy";
+      if (propertyParams?.mode === "commercial") return "commercial";
+      if (propertyParams?.mode === "rent") return "rent";
+      return "properties";
+    }
+    if (view === "services" || view === "service") return "home-services";
+    if (view === "bills") return "bills";
+    if (view === "dashboard") return "dashboard";
+    if (view === "listing") return "post";
+    if (view === "account") {
+      if (accountScreen === "roles") return "switch-role";
+      if (accountScreen === "security") return "security";
+      if (accountScreen === "privacy") return "privacy";
+      return "account-settings";
+    }
+    if (view === "login") return "login";
+    if (view === "signup") return "signup";
+    return "";
+  }
+
   if (view === "onboarding") {
     return (
-      <main className="mobile-auth">
-        <section className="mobile-auth-card mobile-onboarding-card">
-          <button type="button" className="mobile-brand-button" onClick={() => setView("home")}>
-            TrueStay
-          </button>
-          <p className="mobile-auth-eyebrow">ONE ACCOUNT, YOUR WAY</p>
+      <main className="auth-page">
+        <header className="auth-topbar">
+          <a
+            className="auth-topbar-brand"
+            href="/"
+            aria-label="TrueStay home"
+            onClick={(event) => {
+              event.preventDefault();
+              setView("home");
+            }}
+          >
+            <img src="/brand/truestay-logo-dark.svg" alt="TrueStay" width={126} height={38} />
+          </a>
+          <a
+            className="auth-topbar-link"
+            href="/"
+            onClick={(event) => {
+              event.preventDefault();
+              setView("home");
+            }}
+          >
+            Browse as guest
+          </a>
+        </header>
+
+        <section className="auth-panel auth-panel-wide auth-standalone">
+          <div className="onboarding-progress" aria-label={`Step ${confirming ? 2 : 1} of 2`}>
+            <span className="active" />
+            <span className={confirming ? "active" : ""} />
+          </div>
 
           {confirming ? (
             <>
-              <h1>Confirm your account type</h1>
-              <p className="mobile-auth-description">
-                You can change this selection before finishing, and request more roles later.
+              <p className="auth-eyebrow">CONFIRM YOUR ACCOUNT</p>
+              <h1>You’re almost set.</h1>
+              <p className="auth-description">
+                TrueStay will save this role to your profile. You can request additional roles
+                later from Account → Switch Role.
               </p>
 
-              <div className="mobile-onboarding-summary">
-                <span>Selected option</span>
-                <strong>{selected?.title ?? "Choose a role"}</strong>
-                <span>TrueStay role</span>
-                <strong>{roleDisplayName(selected?.role ?? null)}</strong>
+              <div className="onboarding-summary">
+                <div>
+                  <span>Account type</span>
+                  <strong>{selected?.title ?? roleDisplayName(selected?.role ?? null)}</strong>
+                </div>
+                <div>
+                  <span>Role</span>
+                  <strong>{roleDisplayName(selected?.role ?? null)}</strong>
+                </div>
                 {name && (
-                  <>
+                  <div>
                     <span>Name</span>
                     <strong>{name}</strong>
-                  </>
+                  </div>
                 )}
                 {email && (
-                  <>
+                  <div>
                     <span>Email</span>
                     <strong>{email}</strong>
-                  </>
+                  </div>
                 )}
               </div>
 
               {notice && (
                 <p
-                  className={`mobile-auth-alert mobile-auth-${notice.kind === "error" ? "error" : "success"}`}
-                  role="alert"
+                  className={`auth-alert auth-${notice.kind === "error" ? "error" : "success"}`}
+                  role={notice.kind === "error" ? "alert" : "status"}
                 >
                   {notice.text}
                 </p>
               )}
 
-              <div className="mobile-onboarding-actions">
+              {conflictRole && (
+                <div className="onboarding-actions">
+                  <button
+                    type="button"
+                    className="btn btn-primary"
+                    onClick={() => {
+                      setConflictRole(null);
+                      setConfirming(false);
+                      setView("home");
+                    }}
+                  >
+                    Continue as {roleDisplayName(conflictRole)}
+                  </button>
+                </div>
+              )}
+
+              <div className="onboarding-actions">
                 <button
                   type="button"
-                  className="mobile-auth-secondary"
+                  className="btn btn-secondary"
                   onClick={() => {
                     setConfirming(false);
                     clearNotice();
@@ -854,7 +894,7 @@ export default function App() {
                 </button>
                 <button
                   type="button"
-                  className="mobile-auth-submit"
+                  className="auth-submit"
                   onClick={() => void finishRole()}
                   disabled={busy}
                 >
@@ -864,34 +904,41 @@ export default function App() {
             </>
           ) : (
             <>
+              <p className="auth-eyebrow">ONE ACCOUNT, YOUR WAY</p>
               <h1>How will you use TrueStay?</h1>
-              <p className="mobile-auth-description">
-                Choose your primary role. You can change it before submitting and request
-                additional roles later from Account → Switch Role.
+              <p className="auth-description">
+                Choose your primary role. You can request additional roles later from Account →
+                Switch Role.
               </p>
 
-              <div className="mobile-role-list">
-                {ONBOARDING_OPTIONS.map((option) => (
-                  <button
-                    type="button"
-                    key={option.id}
-                    className={`mobile-role-option ${selectedId === option.id ? "selected" : ""}`}
-                    onClick={() => chooseOption(option.id)}
-                    aria-pressed={selectedId === option.id}
-                  >
-                    <span className="mobile-role-head">
+              <div className="role-grid" role="group" aria-label="Choose your account type">
+                {ONBOARDING_OPTIONS.map((option) => {
+                  const isSelected = selectedId === option.id;
+                  return (
+                    <button
+                      type="button"
+                      key={option.id}
+                      className={`role-option ${isSelected ? "selected" : ""}`}
+                      onClick={() => chooseOption(option.id)}
+                      aria-pressed={isSelected}
+                    >
+                      <span className="role-option-head">
+                        <span className="role-radio" aria-hidden="true">
+                          {isSelected ? "✓" : ""}
+                        </span>
+                        <span className="role-tag">{option.tag}</span>
+                      </span>
                       <strong>{option.title}</strong>
-                      <span className="mobile-role-tag">{option.tag}</span>
-                    </span>
-                    <span>{option.description}</span>
-                  </button>
-                ))}
+                      <span>{option.description}</span>
+                    </button>
+                  );
+                })}
               </div>
 
               {notice && (
                 <p
-                  className={`mobile-auth-alert mobile-auth-${notice.kind === "error" ? "error" : "success"}`}
-                  role="alert"
+                  className={`auth-alert auth-${notice.kind === "error" ? "error" : "success"}`}
+                  role={notice.kind === "error" ? "alert" : "status"}
                 >
                   {notice.text}
                 </p>
@@ -899,7 +946,7 @@ export default function App() {
 
               <button
                 type="button"
-                className="mobile-auth-submit"
+                className="auth-submit"
                 onClick={() => {
                   if (!selected) {
                     setNotice({
@@ -918,30 +965,13 @@ export default function App() {
             </>
           )}
 
-          {conflictRole && (
-            <button
-              type="button"
-              className="mobile-auth-submit"
-              onClick={() => {
-                setConflictRole(null);
-                setConfirming(false);
-                setView("home");
-              }}
-            >
-              Continue as {roleDisplayName(conflictRole)}
-            </button>
-          )}
-
           <button
             type="button"
-            className="mobile-auth-secondary"
+            className="auth-text-button"
             onClick={() => void logout()}
             disabled={signingOut}
           >
             {signingOut ? "Signing out…" : "Sign out"}
-          </button>
-          <button type="button" className="mobile-auth-back" onClick={() => setView("home")}>
-            ← Continue browsing as guest
           </button>
         </section>
       </main>
@@ -949,153 +979,207 @@ export default function App() {
   }
 
   if (view === "login" || view === "signup" || view === "forgot" || view === "reset") {
+    const [authTitle, authDescription, authButton] =
+      view === "login"
+        ? ["Sign in to TrueStay", "Continue your property journey.", "Sign in"]
+        : view === "signup"
+          ? [
+              "Create your TrueStay account",
+              "Save properties, contact agents and manage your property activity.",
+              "Create account",
+            ]
+          : view === "forgot"
+            ? [
+                "Reset your password",
+                "We’ll send a secure reset link to your email.",
+                "Send reset link",
+              ]
+            : ["Choose a new password", "Use at least 8 characters.", "Update password"];
+
     return (
-      <main className="mobile-auth">
-        <section className="mobile-auth-card">
-          <button type="button" className="mobile-brand-button" onClick={() => setView("home")}>
-            TrueStay
-          </button>
-          <p className="mobile-auth-eyebrow">YOUR PROPERTY JOURNEY STARTS HERE</p>
-          <h1>
-            {view === "login"
-              ? "Welcome back"
-              : view === "signup"
-                ? "Create your account"
-                : view === "forgot"
-                  ? "Reset your password"
-                  : "Choose a new password"}
-          </h1>
-          <p className="mobile-auth-description">
-            {view === "login"
-              ? "Sign in to continue to your TrueStay account."
-              : view === "signup"
-                ? "Save properties, contact agents and manage your property activity."
-                : view === "forgot"
-                  ? "Enter your email and we’ll send a secure reset link."
-                  : "Use at least 8 characters."}
-          </p>
+      <main className="auth-page">
+        <header className="auth-topbar">
+          <a
+            className="auth-topbar-brand"
+            href="/"
+            aria-label="TrueStay home"
+            onClick={(event) => {
+              event.preventDefault();
+              setView("home");
+            }}
+          >
+            <img src="/brand/truestay-logo-dark.svg" alt="TrueStay" width={126} height={38} />
+          </a>
+          <a
+            className="auth-topbar-link"
+            href="/"
+            onClick={(event) => {
+              event.preventDefault();
+              setView("home");
+            }}
+          >
+            Browse as guest
+          </a>
+        </header>
 
-          {(view === "login" || view === "signup") && (
-            <>
-              <button
-                type="button"
-                className="mobile-auth-google"
-                onClick={() => void googleLogin()}
-                disabled={busy}
-              >
-                <GoogleMark />
-                Continue with Google
-              </button>
-              <div className="mobile-auth-divider">
-                <span>or continue with email</span>
-              </div>
-            </>
-          )}
-
-          <form className="mobile-auth-form" onSubmit={submit}>
-            {view === "signup" && (
-              <label>
-                Full name
-                <input
-                  autoComplete="name"
-                  value={name}
-                  onChange={(event) => setName(event.target.value)}
-                  required
-                />
-              </label>
-            )}
-            {view !== "reset" && (
-              <label>
-                Email address
-                <input
-                  type="email"
-                  autoComplete="email"
-                  value={email}
-                  onChange={(event) => setEmail(event.target.value)}
-                  required
-                />
-              </label>
-            )}
-            {(view === "login" || view === "signup" || view === "reset") && (
-              <label>
-                {view === "reset" ? "New password" : "Password"}
-                <input
-                  type="password"
-                  autoComplete={view === "login" ? "current-password" : "new-password"}
-                  minLength={8}
-                  value={password}
-                  onChange={(event) => setPassword(event.target.value)}
-                  required
-                />
-              </label>
-            )}
-            {view === "reset" && (
-              <label>
-                Confirm new password
-                <input
-                  type="password"
-                  minLength={8}
-                  value={confirm}
-                  onChange={(event) => setConfirm(event.target.value)}
-                  required
-                />
-              </label>
-            )}
-
-            {notice && (
-              <p
-                className={`mobile-auth-alert mobile-auth-${notice.kind === "error" ? "error" : "success"}`}
-                role={notice.kind === "error" ? "alert" : "status"}
-              >
-                {notice.text}
+        <section className="auth-shell">
+          <aside className="auth-promo" aria-label="About TrueStay">
+            <div className="auth-promo-body">
+              <p className="auth-promo-eyebrow">PROPERTY, SIMPLIFIED</p>
+              <h2>One account for your whole property journey.</h2>
+              <p className="auth-promo-copy">
+                Discover rentals and properties for sale across Nigeria, connect with the people
+                behind them, and keep the details that matter in one place.
               </p>
+              <ul className="auth-promo-points">
+                <li>Search by location, price and property type</li>
+                <li>Contact agents and landlords</li>
+                <li>Manage inspections and property activity</li>
+              </ul>
+            </div>
+            <p className="auth-promo-foot">Verification-first. Transparent by design.</p>
+          </aside>
+
+          <section className="auth-panel">
+            <p className="auth-eyebrow">YOUR PROPERTY JOURNEY STARTS HERE</p>
+            <h1>{authTitle}</h1>
+            <p className="auth-description">{authDescription}</p>
+
+            {(view === "login" || view === "signup") && (
+              <>
+                <button
+                  type="button"
+                  className="auth-google"
+                  onClick={() => void googleLogin()}
+                  disabled={busy}
+                >
+                  <GoogleMark />
+                  Continue with Google
+                </button>
+                <div className="auth-divider">
+                  <span>or continue with email</span>
+                </div>
+              </>
             )}
 
-            <button className="mobile-auth-submit" disabled={busy}>
-              {busy
-                ? "Please wait…"
-                : view === "login"
-                  ? "Sign in"
-                  : view === "signup"
-                    ? "Create account"
-                    : view === "forgot"
-                      ? "Send reset link"
-                      : "Update password"}
-            </button>
-          </form>
+            <form className="auth-form" onSubmit={submit}>
+              {view === "signup" && (
+                <label>
+                  Full name
+                  <input
+                    autoComplete="name"
+                    value={name}
+                    onChange={(event) => setName(event.target.value)}
+                    required
+                  />
+                </label>
+              )}
+              {view !== "reset" && (
+                <label>
+                  Email address
+                  <input
+                    type="email"
+                    autoComplete="email"
+                    value={email}
+                    onChange={(event) => setEmail(event.target.value)}
+                    required
+                  />
+                </label>
+              )}
+              {(view === "login" || view === "signup" || view === "reset") && (
+                <label>
+                  {view === "reset" ? "New password" : "Password"}
+                  <input
+                    type="password"
+                    autoComplete={view === "login" ? "current-password" : "new-password"}
+                    minLength={8}
+                    value={password}
+                    onChange={(event) => setPassword(event.target.value)}
+                    required
+                  />
+                </label>
+              )}
+              {view === "reset" && (
+                <label>
+                  Confirm new password
+                  <input
+                    type="password"
+                    minLength={8}
+                    value={confirm}
+                    onChange={(event) => setConfirm(event.target.value)}
+                    required
+                  />
+                </label>
+              )}
 
-          <div className="mobile-auth-links">
+              {notice && (
+                <p
+                  className={`auth-alert auth-${notice.kind === "error" ? "error" : "success"}`}
+                  role={notice.kind === "error" ? "alert" : "status"}
+                >
+                  {notice.text}
+                </p>
+              )}
+
+              <button className="auth-submit" disabled={busy}>
+                {busy ? "Please wait…" : authButton}
+              </button>
+            </form>
+
             {view === "login" && (
               <>
-                <button type="button" onClick={() => openAuth("forgot")}>
-                  Forgot password?
-                </button>
-                <span>
+                <p className="auth-small">
+                  <a
+                    href="/forgot-password"
+                    onClick={(event) => {
+                      event.preventDefault();
+                      openAuth("forgot");
+                    }}
+                  >
+                    Forgot password?
+                  </a>
+                </p>
+                <p className="auth-footer">
                   New here?{" "}
-                  <button type="button" onClick={() => openAuth("signup")}>
+                  <a
+                    href="/signup"
+                    onClick={(event) => {
+                      event.preventDefault();
+                      openAuth("signup");
+                    }}
+                  >
                     Create account
-                  </button>
-                </span>
+                  </a>
+                </p>
               </>
             )}
             {view === "signup" && (
-              <span>
+              <p className="auth-footer">
                 Already registered?{" "}
-                <button type="button" onClick={() => openAuth("login")}>
+                <a
+                  href="/login"
+                  onClick={(event) => {
+                    event.preventDefault();
+                    openAuth("login");
+                  }}
+                >
                   Sign in
-                </button>
-              </span>
+                </a>
+              </p>
             )}
             {(view === "forgot" || view === "reset") && (
-              <button type="button" onClick={() => openAuth("login")}>
+              <a
+                className="auth-back"
+                href="/login"
+                onClick={(event) => {
+                  event.preventDefault();
+                  openAuth("login");
+                }}
+              >
                 Back to sign in
-              </button>
+              </a>
             )}
-          </div>
-
-          <button type="button" className="mobile-auth-back" onClick={() => setView("home")}>
-            ← Continue browsing as guest
-          </button>
+          </section>
         </section>
       </main>
     );
@@ -1148,31 +1232,89 @@ export default function App() {
     );
   }
 
-  if (view === "account") {
-    if (!client || !user || !profile) {
+  const headerUser = user
+    ? {
+        id: user.id,
+        name:
+          profile?.full_name?.trim() ||
+          (profile?.username ? `@${profile.username}` : "TrueStay member"),
+        email: email || user.email || null,
+        role: accountRole,
+      }
+    : null;
+
+  function renderAccount() {
+    if (!user) {
       return (
-        <main className="mobile-auth">
-          <section className="mobile-auth-card">
-            <button type="button" className="mobile-brand-button" onClick={() => setView("home")}>
-              TrueStay
+        <section className="section-inner acct-state">
+          <p className="eyebrow">YOUR ACCOUNT</p>
+          <h1>Sign in to manage your settings.</h1>
+          <p>
+            Open your role workspace, update your account details and manage security and privacy
+            settings.
+          </p>
+          <div className="ws-actions">
+            <button
+              type="button"
+              className="btn btn-primary"
+              onClick={() => navigate({ view: "login" })}
+            >
+              Sign in
             </button>
-            <p className="mobile-auth-description">Loading your account…</p>
-            <button type="button" className="mobile-auth-back" onClick={() => setView("home")}>
-              ← Back to TrueStay
+            <button
+              type="button"
+              className="btn btn-secondary"
+              onClick={() => navigate({ view: "signup" })}
+            >
+              Create account
             </button>
+          </div>
+        </section>
+      );
+    }
+
+    if (!client || !profile) {
+      if (authStatus === "profile-error" || authStatus === "auth-error") {
+        return (
+          <section className="section-inner acct-state" role="alert">
+            <h1>We couldn’t load your settings</h1>
+            <p>
+              Your account could not be loaded right now. Check your connection and try again.
+            </p>
+            <div className="ws-actions">
+              <button type="button" className="btn btn-primary" onClick={headerRetry}>
+                Try again
+              </button>
+              <button
+                type="button"
+                className="btn btn-secondary"
+                onClick={() => void logout()}
+                disabled={signingOut}
+              >
+                {signingOut ? "Signing out…" : "Sign out"}
+              </button>
+            </div>
           </section>
-        </main>
+        );
+      }
+      return (
+        <section className="section-inner acct-state" aria-live="polite">
+          <p>Loading your settings…</p>
+        </section>
       );
     }
 
     return (
       <AccountSettings
+        key={accountKey}
+        initialScreen={accountScreen}
+        onScreenChange={setAccountScreen}
+        onOpenDashboard={() => navigate({ view: "dashboard" })}
         client={client}
         userId={user.id}
         email={email || user.email || null}
         profile={profile}
         signingOut={signingOut}
-        onBackHome={() => setView("home")}
         onSignOut={() => logout({ rethrow: true })}
         onProfileRefresh={refreshProfile}
         onAccountDeleted={handleAccountDeleted}
@@ -1180,427 +1322,77 @@ export default function App() {
     );
   }
 
-  return (
-    <main className="mobile-home">
-      <header className="mobile-topbar">
-        <button
-          type="button"
-          className="mobile-brand-button"
-          onClick={() => setView("home")}
-          aria-label="TrueStay home"
-        >
-          <img
-            src="/brand/truestay-logo-dark.svg"
-            alt="TrueStay"
-            className="mobile-brand-logo"
-            width={124}
-            height={32}
-          />
-        </button>
+  function renderMain() {
+    if (view === "properties") {
+      return (
+        <PropertiesView
+          key={propertiesKey}
+          client={client}
+          initialParams={propertyParams}
+          onNavigate={navigate}
+        />
+      );
+    }
+    if (view === "property") {
+      return (
+        <PropertyDetailView
+          key={propertySlug}
+          client={client}
+          slug={propertySlug}
+          onNavigate={navigate}
+          onPostProperty={handlePostProperty}
+        />
+      );
+    }
+    if (view === "services") return <ServicesView onNavigate={navigate} />;
+    if (view === "service") {
+      return <ServiceCategoryView id={serviceId} onNavigate={navigate} />;
+    }
+    if (view === "bills") return <BillsView onNavigate={navigate} />;
+    if (view === "dashboard") {
+      return (
+        <DashboardView
+          key={`${accountRole ?? "signed-out"}-${authStatus}`}
+          client={client}
+          onNavigate={navigate}
+        />
+      );
+    }
+    if (view === "account") return renderAccount();
+    return <HomeView client={client} onNavigate={navigate} />;
+  }
 
-        {authStatus === "loading-session" || authStatus === "loading-profile" ? (
-          <div className="mobile-header-actions">
-            <span className="mobile-status" role="status">Loading account…</span>
-          </div>
-        ) : authStatus === "profile-error" || authStatus === "auth-error" ? (
-          <div className="mobile-header-actions">
-            <span className="mobile-status">Account unavailable</span>
-            <button
-              type="button"
-              className="mobile-header-cta"
-              onClick={() => {
-                if (user) void retryProfile();
-                else setRetryKey((value) => value + 1);
-              }}
-            >
-              Retry
-            </button>
-            {user && (
-              <button
-                type="button"
-                className="mobile-header-text"
-                onClick={() => void logout()}
-                disabled={signingOut}
-              >
-                {signingOut ? "Signing out…" : "Sign out"}
-              </button>
-            )}
-          </div>
-        ) : user ? (
-          <div className="mobile-header-actions">
-            <div className="mobile-role-switcher" ref={roleMenuRef}>
-              <button
-                type="button"
-                className={`mobile-status ${accountRole ? "mobile-status-role" : ""}`}
-                title={profile?.username ? `@${profile.username}` : undefined}
-                onClick={() => {
-                  setRoleMenuOpen(false);
-                  setRoleMenuError("");
-                  setView("account");
-                }}
-              >
-                {accountRole ? roleDisplayName(accountRole) : "Finish setup"}
-              </button>
-              {accountRole && accountRole !== "admin" && (
-                <>
-                  <button
-                    type="button"
-                    className="mobile-role-trigger"
-                    aria-label="Switch account role"
-                    aria-haspopup="menu"
-                    aria-expanded={roleMenuOpen}
-                    onClick={() => {
-                      setRoleMenuOpen((value) => !value);
-                      setRoleMenuError("");
-                    }}
-                  >
-                    <span aria-hidden="true">⋮</span>
-                  </button>
-                  {roleMenuOpen && (
-                    <div className="mobile-role-menu" role="menu" aria-label="Switch role">
-                      <span className="mobile-role-menu-title">Switch workspace</span>
-                      {HEADER_ROLE_OPTIONS.map((nextRole) => (
-                        <button
-                          type="button"
-                          role="menuitem"
-                          key={nextRole}
-                          className={`mobile-header-role-option ${
-                            accountRole === nextRole ? "active" : ""
-                          }`}
-                          disabled={switchingRole !== null}
-                          onClick={() => void switchHeaderRole(nextRole)}
-                        >
-                          <span>{roleDisplayName(nextRole)}</span>
-                          {switchingRole === nextRole ? (
-                            <span className="mobile-header-role-option-state">Switching…</span>
-                          ) : accountRole === nextRole ? (
-                            <span className="mobile-header-role-option-state">Current</span>
-                          ) : null}
-                        </button>
-                      ))}
-                      {roleMenuError && (
-                        <p className="mobile-role-menu-error" role="alert">
-                          {roleMenuError}
-                        </p>
-                      )}
-                      <button
-                        type="button"
-                        role="menuitem"
-                        className="mobile-role-manage"
-                        onClick={() => {
-                          setRoleMenuOpen(false);
-                          setView("account");
-                        }}
-                      >
-                        All account roles
-                      </button>
-                    </div>
-                  )}
-                </>
-              )}
-            </div>
-            {authStatus === "onboarding-required" || !accountRole ? (
-              <button type="button" className="mobile-header-cta" onClick={() => setView("onboarding")}>
-                Finish setup
-              </button>
-            ) : null}
-            <button
-              type="button"
-              className="mobile-header-text"
-              onClick={() => void logout()}
-              disabled={signingOut}
-            >
-              {signingOut ? "Signing out…" : "Sign out"}
-            </button>
-          </div>
-        ) : (
-          <div className="mobile-header-actions">
-            <button type="button" className="mobile-header-text" onClick={() => openAuth("login")}>
-              Sign in
-            </button>
-            <button type="button" className="mobile-header-cta" onClick={() => openAuth("signup")}>
-              Create account
-            </button>
-          </div>
-        )}
-      </header>
+  return (
+    <main className="home hp-page">
+      <SiteHeader
+        user={headerUser}
+        authStatus={authStatus}
+        activeId={activeHeaderId()}
+        signingOut={signingOut}
+        onSignOut={() => void logout()}
+        onRetry={headerRetry}
+        onNavigate={navigate}
+        onSwitchRole={switchHeaderRole}
+      />
 
       {notice && (
-        <div className={`mobile-notice ${notice.kind === "error" ? "error" : "success"}`} role="status">
-          <span>{notice.text}</span>
-          <button type="button" onClick={clearNotice} aria-label="Dismiss message">
-            ×
-          </button>
-        </div>
-      )}
-
-      <section className="mobile-intro" aria-label="TrueStay introduction">
-        <div className="mobile-intro-media">
-          <video
-            className="mobile-intro-video"
-            autoPlay
-            muted
-            loop
-            playsInline
-            preload="metadata"
-            poster="/media/truestay-hero.avif"
-            aria-label="TrueStay home animation"
+        <div className="hp-container">
+          <div
+            className={`mobile-notice ${notice.kind === "error" ? "error" : "success"}`}
+            role={notice.kind === "error" ? "alert" : "status"}
           >
-            <source src="/media/truestay-hero.webm" type="video/webm" />
-          </video>
-        </div>
-      </section>
-
-      {user && accountRole && (
-        <section className="mobile-workspace-banner" aria-label="Active role workspace">
-          <div className="mobile-workspace-head">
-            <div>
-              <p className="m-kicker">{roleWorkspaceInfo(accountRole).eyebrow}</p>
-              <span className="mobile-workspace-role-badge">{roleDisplayName(accountRole)}</span>
-            </div>
-          </div>
-          <p className="m-sub">{roleWorkspaceInfo(accountRole).summary}</p>
-          <ul className="mobile-workspace-caps">
-            {getRoleCapabilities(accountRole).map((capability) => (
-              <li key={capability.id}>
-                <strong>{capability.label}</strong>
-                <span>{capability.status === "live" ? "Active" : "Planned"}</span>
-              </li>
-            ))}
-          </ul>
-        </section>
-      )}
-
-      {user && accountRole === "agent" && (
-        <AgentCRM
-          key={user.id}
-          storageKey={`truestay.mobile.agent-crm.v1.${user.id}`}
-        />
-      )}
-
-      <section className="mobile-discovery" aria-label="TrueStay services and discovery">
-        <p className="eyebrow mobile-center">EVERYTHING PROPERTY, IN ONE PLACE</p>
-        <h1 className="mobile-discovery-title">Find a home. Manage life around it.</h1>
-
-        <div className="m-discover-grid-a" id="search-property">
-          <div className="m-card m-card-search">
-            <div className="m-card-copy">
-              <p className="m-kicker">Buy &amp; Rent Effortlessly</p>
-              <h2>Search Property</h2>
-              <p className="m-sub">Residential &amp; Commercial</p>
-              <div className="m-search">
-                <label className="sr-only" htmlFor="m-search">
-                  Search city, area or property
-                </label>
-                <input
-                  id="m-search"
-                  type="search"
-                  value={search}
-                  onChange={(event) => setSearch(event.target.value)}
-                  onKeyDown={(event) => {
-                    if (event.key === "Enter") {
-                      document
-                        .getElementById("available-properties")
-                        ?.scrollIntoView({ behavior: "smooth" });
-                    }
-                  }}
-                  placeholder="Search city, area or property"
-                />
-                <button
-                  type="button"
-                  onClick={() =>
-                    document
-                      .getElementById("available-properties")
-                      ?.scrollIntoView({ behavior: "smooth" })
-                  }
-                >
-                  Search
-                </button>
-              </div>
-            </div>
-            <div className="m-card-art" aria-hidden="true">
-              <svg viewBox="0 0 320 260" xmlns="http://www.w3.org/2000/svg">
-                <defs>
-                  <linearGradient id="mb1" x1="0" y1="0" x2="0" y2="1">
-                    <stop offset="0%" stopColor="#fff" stopOpacity="0.28" />
-                    <stop offset="100%" stopColor="#fff" stopOpacity="0.06" />
-                  </linearGradient>
-                </defs>
-                <rect x="28" y="92" width="72" height="150" rx="4" fill="url(#mb1)" />
-                <rect x="44" y="110" width="12" height="14" rx="2" fill="#fff" fillOpacity="0.35" />
-                <rect x="72" y="110" width="12" height="14" rx="2" fill="#fff" fillOpacity="0.35" />
-                <rect x="44" y="136" width="12" height="14" rx="2" fill="#fff" fillOpacity="0.35" />
-                <rect x="72" y="136" width="12" height="14" rx="2" fill="#fff" fillOpacity="0.35" />
-                <rect x="54" y="196" width="20" height="46" rx="2" fill="#fff" fillOpacity="0.25" />
-                <path d="M118 242V118l62-44 62 44v124z" fill="url(#mb1)" />
-                <path d="M108 124l72-52 72 52" fill="none" stroke="#fff" strokeOpacity="0.45" strokeWidth="5" strokeLinecap="round" />
-                <rect x="152" y="142" width="22" height="22" rx="3" fill="#fff" fillOpacity="0.35" />
-                <rect x="186" y="142" width="22" height="22" rx="3" fill="#fff" fillOpacity="0.35" />
-                <rect x="166" y="188" width="28" height="54" rx="3" fill="#fff" fillOpacity="0.28" />
-                <rect x="0" y="238" width="320" height="8" rx="2" fill="#fff" fillOpacity="0.18" />
-              </svg>
-            </div>
-          </div>
-
-          <div className="m-discover-stack">
-            <button type="button" className="m-card m-card-post" onClick={handlePostProperty}>
-              <div className="m-card-copy">
-                <p className="m-kicker">For landlords &amp; agents</p>
-                <h2>Post Your Property</h2>
-                <p className="m-sub">List your property and reach genuine tenants and buyers.</p>
-              </div>
-              <span className="m-arrow" aria-hidden="true">
-                →
-              </span>
+            <span>{notice.text}</span>
+            <button type="button" onClick={clearNotice} aria-label="Dismiss message">
+              ×
             </button>
-            <a className="m-card m-card-explore" href="#available-properties">
-              <div className="m-card-copy">
-                <p className="m-kicker">Homes across Nigeria</p>
-                <h2>Explore Properties</h2>
-                <p className="m-sub">Browse available homes, rentals and spaces ready for you.</p>
-              </div>
-              <span className="m-arrow" aria-hidden="true">
-                →
-              </span>
-            </a>
           </div>
-        </div>
-
-        <div className="m-card m-card-services" id="home-services">
-          <div className="m-services-head">
-            <div>
-              <p className="m-kicker">Trusted property help</p>
-              <h2>Home Services</h2>
-              <p className="m-sub">Find skilled artisans for everyday home needs.</p>
-            </div>
-            <span className="m-note">On TrueStay</span>
-          </div>
-          <div className="m-services-row" aria-label="Home service categories">
-            {homeServices.map((service) => (
-              <div className="m-service-pill" key={service}>
-                <span className="m-service-name">{service}</span>
-              </div>
-            ))}
-          </div>
-        </div>
-
-        <div className="m-card m-card-bills-home" id="bills">
-          <div className="m-services-head">
-            <div>
-              <p className="m-kicker">Bills &amp; Utilities</p>
-              <h2>Home bills in one place</h2>
-              <p className="m-sub">Airtime, data, electricity and TV.</p>
-            </div>
-            <span className="m-note">Planned</span>
-          </div>
-          <div className="m-bills-grid">
-            {billServices.map((service) => (
-              <div className="m-bill-item" key={service.name}>
-                <strong>{service.name}</strong>
-                <span>{service.description}</span>
-                <em>Planned</em>
-              </div>
-            ))}
-          </div>
-          <p className="m-bills-note">
-            No utility payment provider is connected yet, so no bill can be paid in the app until
-            the backend integration is live.
-          </p>
-        </div>
-
-        <div className="m-card m-card-payments" id="payments-protection">
-          <div className="m-payments-copy">
-            <p className="m-kicker">Safe &amp; transparent</p>
-            <h2>Payments &amp; Protection</h2>
-            <p className="m-sub">
-              Property unlock and booking fees are recorded through TrueStay with a traceable
-              activity trail.
-            </p>
-            <div className="m-payments-points">
-              <span>Secure records</span>
-              <span>Verified trail</span>
-              <span>Protected interactions</span>
-            </div>
-          </div>
-          <div className="m-payments-art" aria-hidden="true">
-            <svg viewBox="0 0 180 140" xmlns="http://www.w3.org/2000/svg">
-              <path d="M90 18l44 16v34c0 28-18 46-44 58-26-12-44-30-44-58V34z" fill="#fff" fillOpacity="0.16" stroke="#fff" strokeOpacity="0.5" strokeWidth="2.5" />
-              <path d="M74 72l12 12 24-28" fill="none" stroke="#fff" strokeOpacity="0.85" strokeWidth="4" strokeLinecap="round" strokeLinejoin="round" />
-            </svg>
-          </div>
-        </div>
-      </section>
-
-      {(feed === "loading" || feed === "missing-config" || feed === "error") && (
-        <div className="mobile-feed-status" aria-live="polite">
-          {feed === "loading" && <p className="mobile-feed-message">Loading properties…</p>}
-          {feed === "missing-config" && (
-            <p className="mobile-feed-message">
-              Property listings will appear here once the app is connected to Supabase.
-            </p>
-          )}
-          {feed === "error" && (
-            <p className="mobile-feed-message mobile-feed-error">
-              We couldn’t load properties right now. Please try again shortly.
-            </p>
-          )}
         </div>
       )}
 
-      {visible.length > 0 && (
-        <section className="mobile-listings" id="available-properties" aria-live="polite">
-          <h2>Available properties</h2>
-          {mediaError && (
-            <p className="mobile-feed-message mobile-feed-error" role="alert">
-              {mediaError}
-            </p>
-          )}
-          <div className="mobile-property-list">
-            {visible.map((property) => (
-              <article className="mobile-property-card" key={property.id}>
-                <div
-                  className={`mobile-property-placeholder ${
-                    propertyImages[property.id] ? "has-image" : ""
-                  }`}
-                >
-                  {propertyImages[property.id] && (
-                    // eslint-disable-next-line @next/next/no-img-element
-                    <img
-                      className="mobile-property-image"
-                      src={propertyImages[property.id]}
-                      alt={property.title}
-                    />
-                  )}
-                  <span>{property.property_type.replaceAll("_", " ")}</span>
-                </div>
-                <div className="mobile-property-content">
-                  <p className="mobile-property-location">
-                    {[property.area, property.city, property.state].filter(Boolean).join(", ") ||
-                      "Location available on request"}
-                  </p>
-                  <h3>{property.title}</h3>
-                  <p className="mobile-property-description">
-                    {property.description || "Property details available on TrueStay."}
-                  </p>
-                  <strong>
-                    {price(property)}
-                    {property.purpose === "rent" ? " / rent" : " / sale"}
-                  </strong>
-                  <p className="mobile-property-meta">
-                    {property.bedrooms ?? "—"} beds · {property.bathrooms ?? "—"} baths ·{" "}
-                    {property.property_type.replaceAll("_", " ")}
-                  </p>
-                  <span>
-                    {property.authorization_status === "verified"
-                      ? "Authorization verified"
-                      : "Authorization not verified"}
-                  </span>
-                </div>
-              </article>
-            ))}
-          </div>
-        </section>
-      )}
+      {renderMain()}
+
+      <SiteFooter onNavigate={navigate} />
+      <BottomNav activeView={view} onNavigate={navigate} />
     </main>
   );
 }

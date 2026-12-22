@@ -22,6 +22,7 @@ import {
 import {
   SELF_SERVICE_ROLES,
   roleDisplayName,
+  roleWorkspaceInfo,
   selfServiceRoleInfo,
   validateUsername,
   type SelfServiceRole,
@@ -32,12 +33,14 @@ type AccountScreen = "settings" | "profile" | "security" | "privacy" | "roles";
 type Notice = { kind: "error" | "success"; text: string } | null;
 
 type AccountSettingsProps = {
+  initialScreen?: AccountScreen;
+  onScreenChange?: (screen: AccountScreen) => void;
+  onOpenDashboard?: () => void;
   client: TrueStaySupabaseClient;
   userId: string;
   email: string | null;
   profile: ProfileSummary;
   signingOut: boolean;
-  onBackHome: () => void;
   onSignOut: () => Promise<void>;
   onProfileRefresh: () => Promise<ProfileSummary>;
   onAccountDeleted: () => Promise<void>;
@@ -90,6 +93,14 @@ function ShieldIcon() {
   return (
     <Icon>
       <path d="M12 3.5 19 6v5.5c0 4.3-2.9 7.4-7 9-4.1-1.6-7-4.7-7-9V6l7-2.5Z" />
+    </Icon>
+  );
+}
+
+function ChartIcon() {
+  return (
+    <Icon>
+      <path d="M4 20V10M10 20V4M16 20v-7M22 20H2" />
     </Icon>
   );
 }
@@ -204,17 +215,19 @@ function verificationLabel(
 }
 
 export function AccountSettings({
+  initialScreen = "settings",
+  onScreenChange,
+  onOpenDashboard,
   client,
   userId,
   email,
   profile,
   signingOut,
-  onBackHome,
   onSignOut,
   onProfileRefresh,
   onAccountDeleted,
 }: AccountSettingsProps) {
-  const [screen, setScreen] = useState<AccountScreen>("settings");
+  const [screen, setScreen] = useState<AccountScreen>(initialScreen);
   const [accountNotice, setAccountNotice] = useState<Notice>(null);
 
   const activeRole = profile.active_role ?? profile.primary_role ?? null;
@@ -222,21 +235,14 @@ export function AccountSettings({
   function navigate(next: AccountScreen) {
     setAccountNotice(null);
     setScreen(next);
+    onScreenChange?.(next);
   }
 
   return (
-    <main className="mobile-settings">
+    <div className="mobile-settings">
       <div className="ms-wrap">
         {screen === "settings" ? (
           <header className="ms-top">
-            <button
-              type="button"
-              className="ms-brand"
-              onClick={onBackHome}
-              aria-label="Back to TrueStay"
-            >
-              TrueStay
-            </button>
             <h1>Settings</h1>
             <p>
               {profile.full_name?.trim() ||
@@ -280,7 +286,9 @@ export function AccountSettings({
         {screen === "settings" && (
           <SettingsOverview
             username={profile.username}
+            activeRole={activeRole}
             onOpen={navigate}
+            onOpenDashboard={onOpenDashboard}
           />
         )}
 
@@ -326,19 +334,58 @@ export function AccountSettings({
           />
         )}
       </div>
-    </main>
+    </div>
   );
 }
 
 function SettingsOverview({
   username,
+  activeRole,
   onOpen,
+  onOpenDashboard,
 }: {
   username: string | null;
+  activeRole: UserRole | null;
   onOpen: (screen: AccountScreen) => void;
+  onOpenDashboard?: () => void;
 }) {
+  const workspace = roleWorkspaceInfo(activeRole);
   return (
     <>
+      <section className="ms-section">
+        <p className="ms-section-label">Active role &amp; workspace</p>
+        <div className="ms-card">
+          <button
+            type="button"
+            className="ms-row"
+            onClick={() => onOpen("roles")}
+          >
+            <span className="ms-row-icon">
+              <UsersIcon />
+            </span>
+            <span className="ms-row-title">Switch Role</span>
+            <span className="ms-row-value">{roleDisplayName(activeRole)}</span>
+            <ChevronRightIcon />
+          </button>
+          {onOpenDashboard && (
+            <button
+              type="button"
+              className="ms-row"
+              onClick={onOpenDashboard}
+            >
+              <span className="ms-row-icon">
+                <ChartIcon />
+              </span>
+              <span className="ms-row-title">
+                {workspace.eyebrow.charAt(0) + workspace.eyebrow.slice(1).toLowerCase()}
+              </span>
+              <span className="ms-row-value">Open</span>
+              <ChevronRightIcon />
+            </button>
+          )}
+        </div>
+      </section>
+
       <section className="ms-section">
         <p className="ms-section-label">Account</p>
         <div className="ms-card">

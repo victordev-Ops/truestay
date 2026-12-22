@@ -410,6 +410,9 @@ export function validateUsername(value: string): UsernameValidation {
 
 export * from "./contact.ts";
 export * from "./listing-flow.ts";
+export * from "./property-discovery.ts";
+export * from "./property-options.ts";
+export * from "./service-catalog-copy.ts";
 
 export type VerificationStatus =
   | "unverified"
