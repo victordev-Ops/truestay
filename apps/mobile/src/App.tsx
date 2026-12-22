@@ -1,13 +1,15 @@
 /// <reference types="vite/client" />
-import { useEffect, useMemo, useState, type FormEvent } from "react";
+import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import { App as CapacitorApp } from "@capacitor/app";
 import { Browser } from "@capacitor/browser";
 import { Capacitor } from "@capacitor/core";
 import {
+  activateSelfServiceRole,
   completeRoleOnboardingVerified,
   createMobileClient,
   describeAuthError,
   describeOnboardingError,
+  describeRoleManagementError,
   exchangeAuthCode,
   getOrRecoverProfileSummary,
   isAuthSessionMissingError,
@@ -32,6 +34,7 @@ import {
   roleDisplayName,
   roleWorkspaceInfo,
   type OnboardingOption,
+  type SelfServiceRole,
   type UserRole,
 } from "@truestay/types";
 import {
@@ -39,8 +42,18 @@ import {
   MOBILE_SIGNUP_CONFIRMATION_MESSAGE,
 } from "./auth-copy";
 import { AccountSettings } from "./AccountSettings";
+import { AgentCRM } from "./AgentCRM";
+import { ListingFlow } from "./ListingFlow";
 
-type View = "home" | "login" | "signup" | "forgot" | "reset" | "onboarding" | "account";
+type View =
+  | "home"
+  | "listing"
+  | "login"
+  | "signup"
+  | "forgot"
+  | "reset"
+  | "onboarding"
+  | "account";
 type Feed = "loading" | "ready" | "empty" | "error" | "missing-config";
 type AuthStatus =
   | "missing-config"
@@ -81,6 +94,7 @@ const billServices = [
 ];
 
 const homeServices = ["Plumbing", "Electrical", "Painting", "Cleaning", "Carpentry"];
+const HEADER_ROLE_OPTIONS: readonly SelfServiceRole[] = ["tenant", "agent", "landlord"];
 
 function price(property: PublicProperty) {
   return new Intl.NumberFormat("en-NG", {
@@ -146,6 +160,10 @@ export default function App() {
   const [mediaError, setMediaError] = useState("");
   const [search, setSearch] = useState("");
   const [retryKey, setRetryKey] = useState(0);
+  const [roleMenuOpen, setRoleMenuOpen] = useState(false);
+  const [switchingRole, setSwitchingRole] = useState<SelfServiceRole | null>(null);
+  const [roleMenuError, setRoleMenuError] = useState("");
+  const roleMenuRef = useRef<HTMLDivElement | null>(null);
 
   const selected = ONBOARDING_OPTIONS.find((option) => option.id === selectedId) ?? null;
 
@@ -189,6 +207,30 @@ export default function App() {
     return nextProfile;
   }
 
+  async function switchHeaderRole(nextRole: SelfServiceRole) {
+    if (!client || !user || switchingRole) return;
+    if (nextRole === accountRole) {
+      setRoleMenuOpen(false);
+      setRoleMenuError("");
+      return;
+    }
+    setSwitchingRole(nextRole);
+    setRoleMenuError("");
+    try {
+      await activateSelfServiceRole(client, nextRole);
+      await refreshProfile();
+      setRoleMenuOpen(false);
+      setSwitchingRole(null);
+      setNotice({
+        kind: "success",
+        text: `You are now using TrueStay as ${roleDisplayName(nextRole)}.`,
+      });
+    } catch (error) {
+      setRoleMenuError(describeRoleManagementError(error));
+      setSwitchingRole(null);
+    }
+  }
+
   async function afterAuthenticated(userId: string, userEmail?: string | null) {
     setEmail(userEmail ?? "");
     if (!client) return;
@@ -227,6 +269,24 @@ export default function App() {
   }
 
   useEffect(() => {
+    if (!roleMenuOpen) return;
+    function handlePointerDown(event: MouseEvent) {
+      if (roleMenuRef.current && !roleMenuRef.current.contains(event.target as Node)) {
+        setRoleMenuOpen(false);
+      }
+    }
+    function handleKeyDown(event: KeyboardEvent) {
+      if (event.key === "Escape") setRoleMenuOpen(false);
+    }
+    document.addEventListener("mousedown", handlePointerDown);
+    document.addEventListener("keydown", handleKeyDown);
+    return () => {
+      document.removeEventListener("mousedown", handlePointerDown);
+      document.removeEventListener("keydown", handleKeyDown);
+    };
+  }, [roleMenuOpen]);
+
+  useEffect(() => {
     if (!client) {
       setFeed("missing-config");
       setAuthStatus("missing-config");
@@ -257,6 +317,8 @@ export default function App() {
         setProfile(null);
         setAccountRole(null);
         setAuthStatus("unauthenticated");
+        setRoleMenuOpen(false);
+        setRoleMenuError("");
         setView("home");
       }
     });
@@ -647,6 +709,8 @@ export default function App() {
       setUser(null);
       setProfile(null);
       setAccountRole(null);
+      setRoleMenuOpen(false);
+      setRoleMenuError("");
       setAuthStatus("unauthenticated");
       setView("home");
       setFeed("loading");
@@ -670,6 +734,8 @@ export default function App() {
     setUser(null);
     setProfile(null);
     setAccountRole(null);
+    setRoleMenuOpen(false);
+    setRoleMenuError("");
     setEmail("");
     setAuthStatus("unauthenticated");
     setView("home");
@@ -719,10 +785,15 @@ export default function App() {
       return;
     }
 
-    setNotice({
-      kind: "success",
-      text: "Property listing tools are being completed for mobile. Your active role is ready; publishing is currently handled on TrueStay web.",
-    });
+    if (!client || !url || !key) {
+      setNotice({
+        kind: "error",
+        text: "Property listing is not available because account services are not configured.",
+      });
+      return;
+    }
+
+    setView("listing");
   }
 
   if (view === "onboarding") {
@@ -1030,6 +1101,53 @@ export default function App() {
     );
   }
 
+  if (view === "listing") {
+    if (
+      !client ||
+      !user ||
+      !accountRole ||
+      !roleCanManageProperties(accountRole) ||
+      !url ||
+      !key
+    ) {
+      return (
+        <main className="mobile-auth">
+          <section className="mobile-auth-card">
+            <button type="button" className="mobile-brand-button" onClick={() => setView("home")}>
+              TrueStay
+            </button>
+            <p className="mobile-auth-description">
+              Switch to an Agent or Landlord role to list a property.
+            </p>
+            <button type="button" className="mobile-auth-back" onClick={() => setView("home")}>
+              ← Back to TrueStay
+            </button>
+          </section>
+        </main>
+      );
+    }
+
+    return (
+      <ListingFlow
+        client={client}
+        activeRole={accountRole}
+        userName={profile?.full_name ?? null}
+        storageEnv={{ url, publishableKey: key }}
+        onBack={() => setView("home")}
+        onDone={(result) => {
+          setView("home");
+          setNotice({
+            kind: "success",
+            text:
+              result.mode === "published"
+                ? "Your property is live on TrueStay."
+                : "Your property draft is saved to your account.",
+          });
+        }}
+      />
+    );
+  }
+
   if (view === "account") {
     if (!client || !user || !profile) {
       return (
@@ -1110,14 +1228,77 @@ export default function App() {
           </div>
         ) : user ? (
           <div className="mobile-header-actions">
-            <button
-              type="button"
-              className={`mobile-status ${accountRole ? "mobile-status-role" : ""}`}
-              title={profile?.username ? `@${profile.username}` : undefined}
-              onClick={() => setView("account")}
-            >
-              {accountRole ? roleDisplayName(accountRole) : "Finish setup"}
-            </button>
+            <div className="mobile-role-switcher" ref={roleMenuRef}>
+              <button
+                type="button"
+                className={`mobile-status ${accountRole ? "mobile-status-role" : ""}`}
+                title={profile?.username ? `@${profile.username}` : undefined}
+                onClick={() => {
+                  setRoleMenuOpen(false);
+                  setRoleMenuError("");
+                  setView("account");
+                }}
+              >
+                {accountRole ? roleDisplayName(accountRole) : "Finish setup"}
+              </button>
+              {accountRole && accountRole !== "admin" && (
+                <>
+                  <button
+                    type="button"
+                    className="mobile-role-trigger"
+                    aria-label="Switch account role"
+                    aria-haspopup="menu"
+                    aria-expanded={roleMenuOpen}
+                    onClick={() => {
+                      setRoleMenuOpen((value) => !value);
+                      setRoleMenuError("");
+                    }}
+                  >
+                    <span aria-hidden="true">⋮</span>
+                  </button>
+                  {roleMenuOpen && (
+                    <div className="mobile-role-menu" role="menu" aria-label="Switch role">
+                      <span className="mobile-role-menu-title">Switch workspace</span>
+                      {HEADER_ROLE_OPTIONS.map((nextRole) => (
+                        <button
+                          type="button"
+                          role="menuitem"
+                          key={nextRole}
+                          className={`mobile-header-role-option ${
+                            accountRole === nextRole ? "active" : ""
+                          }`}
+                          disabled={switchingRole !== null}
+                          onClick={() => void switchHeaderRole(nextRole)}
+                        >
+                          <span>{roleDisplayName(nextRole)}</span>
+                          {switchingRole === nextRole ? (
+                            <span className="mobile-header-role-option-state">Switching…</span>
+                          ) : accountRole === nextRole ? (
+                            <span className="mobile-header-role-option-state">Current</span>
+                          ) : null}
+                        </button>
+                      ))}
+                      {roleMenuError && (
+                        <p className="mobile-role-menu-error" role="alert">
+                          {roleMenuError}
+                        </p>
+                      )}
+                      <button
+                        type="button"
+                        role="menuitem"
+                        className="mobile-role-manage"
+                        onClick={() => {
+                          setRoleMenuOpen(false);
+                          setView("account");
+                        }}
+                      >
+                        All account roles
+                      </button>
+                    </div>
+                  )}
+                </>
+              )}
+            </div>
             {authStatus === "onboarding-required" || !accountRole ? (
               <button type="button" className="mobile-header-cta" onClick={() => setView("onboarding")}>
                 Finish setup
@@ -1188,6 +1369,13 @@ export default function App() {
             ))}
           </ul>
         </section>
+      )}
+
+      {user && accountRole === "agent" && (
+        <AgentCRM
+          key={user.id}
+          storageKey={`truestay.mobile.agent-crm.v1.${user.id}`}
+        />
       )}
 
       <section className="mobile-discovery" aria-label="TrueStay services and discovery">

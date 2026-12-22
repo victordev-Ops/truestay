@@ -22,6 +22,17 @@ import {
 
 export type TrueStaySupabaseClient = SupabaseClient<Database>;
 
+// Only used as a fallback for the Next.js browser bundle. Mobile passes
+// storageEnv explicitly because process.env is not available in Vite.
+declare const process:
+  | {
+      env: {
+        NEXT_PUBLIC_SUPABASE_URL?: string;
+        NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY?: string;
+      };
+    }
+  | undefined;
+
 /** Typed application error for auth/profile flows that need a stable code. */
 export class TrueStayAuthError extends Error {
   readonly code: string;
@@ -150,6 +161,11 @@ export interface PublishPropertyListingInput {
   photos: File[];
   /** Keep the saved property private as a draft when false. Defaults to true. */
   publish?: boolean;
+  /**
+   * Supabase Storage connection details for clients that are not running
+   * inside Next.js (for example the Vite/Capacitor mobile app).
+   */
+  storageEnv?: SupabaseEnv;
   onPhotoUploadStateChange?: (
     index: number,
     state: "ready" | "uploading" | "uploaded" | "failed",
@@ -586,20 +602,30 @@ function makePropertySlug(title: string): string {
 }
 
 
+function resolvePropertyStorageEnv(override?: SupabaseEnv): SupabaseEnv | null {
+  if (override?.url && override.publishableKey) {
+    return override;
+  }
+  if (typeof process === "undefined") return null;
+  const url = process.env.NEXT_PUBLIC_SUPABASE_URL;
+  const publishableKey = process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY;
+  return url && publishableKey ? { url, publishableKey } : null;
+}
+
 async function uploadPropertyPhotoWithProgress(
   client: TrueStaySupabaseClient,
   path: string,
   photo: File,
   onProgress: (percentage: number) => void,
+  storageEnv?: SupabaseEnv,
 ): Promise<string> {
   const { data, error } = await client.auth.getSession();
   if (error) throw error;
   const accessToken = data.session?.access_token;
   if (!accessToken) throw new Error("Your session has expired. Please sign in again.");
 
-  const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL;
-  const publishableKey = process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY;
-  if (!supabaseUrl || !publishableKey) {
+  const env = resolvePropertyStorageEnv(storageEnv);
+  if (!env) {
     throw new Error("Supabase URL and publishable key are not configured.");
   }
 
@@ -608,9 +634,9 @@ async function uploadPropertyPhotoWithProgress(
     const request = new XMLHttpRequest();
     request.open(
       "POST",
-      `${supabaseUrl}/storage/v1/object/property-media/${encodedPath}`,
+      `${env.url}/storage/v1/object/property-media/${encodedPath}`,
     );
-    request.setRequestHeader("apikey", publishableKey);
+    request.setRequestHeader("apikey", env.publishableKey);
     request.setRequestHeader("Authorization", `Bearer ${accessToken}`);
     request.setRequestHeader("Content-Type", photo.type);
     request.setRequestHeader("x-upsert", "false");
@@ -808,6 +834,7 @@ export async function publishPropertyListing(
           requestedPath,
           photo,
           (progress) => input.onPhotoUploadStateChange?.(position, "uploading", { progress }),
+          input.storageEnv,
         );
         uploadedPaths.push({ path: storagePath, photoIndex: position });
       } catch (uploadError) {

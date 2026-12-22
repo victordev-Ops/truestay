@@ -408,13 +408,8 @@ export function validateUsername(value: string): UsernameValidation {
   return { ok: true, username };
 }
 
-export function hasPublicContactDetails(value: string): boolean {
-  return (
-    /[a-z0-9._%+-]+@[a-z0-9.-]+\.[a-z]{2,}/i.test(value) ||
-    /\b(?:https?:\/\/|www\.)\S*/i.test(value) ||
-    /(?:^|[^0-9])(?:[+]?234|0)[\s().-]*[0-9](?:[\s().-]*[0-9]){9}(?:[^0-9]|$)/.test(value)
-  );
-}
+export * from "./contact.ts";
+export * from "./listing-flow.ts";
 
 export type VerificationStatus =
   | "unverified"

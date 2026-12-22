@@ -33,6 +33,10 @@ function listingInput(photos: File[]): PublishPropertyListingInput {
     exactAddress: "12 Example Road",
     amenitySlugs: ["parking"],
     photos,
+    storageEnv: {
+      url: "https://project.supabase.co",
+      publishableKey: "test-publishable-key",
+    },
   };
 }
 
@@ -41,7 +45,54 @@ function createMockClient(options: MockOptions = {}) {
   const uploadPaths: string[] = [];
   const removeCalls: string[][] = [];
   const insertedMediaRows: Array<Record<string, unknown>> = [];
+  const uploadUrls: string[] = [];
   let uploadCount = 0;
+  const bucket = "property-media";
+
+  class MockXMLHttpRequest {
+    status = 0;
+    responseText = "";
+    upload: { onprogress?: (event: { lengthComputable: boolean; loaded: number; total: number }) => void } = {};
+    onerror: (() => void) | null = null;
+    onabort: (() => void) | null = null;
+    onload: (() => void) | null = null;
+    url = "";
+
+    open(_method: string, url: string) {
+      this.url = url;
+      uploadUrls.push(url);
+    }
+
+    setRequestHeader() {
+      // Headers are asserted indirectly through the stored upload URL.
+    }
+
+    send() {
+      const marker = `/${bucket}/`;
+      const encodedPath = this.url.split(marker)[1] ?? "";
+      const path = encodedPath
+        .split("/")
+        .map((segment) => decodeURIComponent(segment))
+        .join("/");
+      events.push(`${bucket}.upload`);
+      uploadCount += 1;
+      uploadPaths.push(path);
+      this.upload.onprogress?.({
+        lengthComputable: true,
+        loaded: 1,
+        total: 1,
+      });
+      if (options.failUploadAt === uploadCount) {
+        this.status = 403;
+        this.responseText = JSON.stringify({ message: "storage permission denied" });
+      } else {
+        this.status = 200;
+        this.responseText = "{}";
+      }
+      this.onload?.();
+    }
+  }
+  globalThis.XMLHttpRequest = MockXMLHttpRequest as unknown as typeof XMLHttpRequest;
 
   function makeQuery(table: string) {
     let result: { data: unknown; error: unknown } = {
@@ -119,6 +170,10 @@ function createMockClient(options: MockOptions = {}) {
   const client = {
     auth: {
       getUser: async () => ({ data: { user: { id: "agent-id" } }, error: null }),
+      getSession: async () => ({
+        data: { session: { access_token: "access-token" } },
+        error: null,
+      }),
     },
     from: makeQuery,
     storage: {
@@ -149,7 +204,7 @@ function createMockClient(options: MockOptions = {}) {
     },
   } as unknown as TrueStaySupabaseClient;
 
-  return { client, events, uploadPaths, removeCalls, insertedMediaRows };
+  return { client, events, uploadPaths, removeCalls, insertedMediaRows, uploadUrls };
 }
 
 function image(name: string): File {
@@ -166,6 +221,13 @@ test("publishing uploads every image before saving media paths and publishing", 
   assert.equal(mock.uploadPaths.length, 6);
   assert.equal(mock.insertedMediaRows.length, 6);
   assert.ok(mock.uploadPaths.every((path) => path.startsWith("property-id/")));
+  assert.ok(
+    mock.uploadUrls.every((uploadUrl) =>
+      uploadUrl.startsWith(
+        "https://project.supabase.co/storage/v1/object/property-media/property-id/",
+      ),
+    ),
+  );
   assert.equal(new Set(mock.uploadPaths).size, 6);
   assert.deepEqual(
     mock.insertedMediaRows.map((row) => row.storage_path),
