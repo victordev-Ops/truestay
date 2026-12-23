@@ -2,6 +2,8 @@ import { useEffect, useRef, useState, type ReactNode } from "react";
 import {
   ArrowRightIcon,
   BuildingIcon,
+  BellIcon,
+  WalletIcon,
   ChartIcon,
   ChevronRightIcon,
   CloseIcon,
@@ -301,6 +303,16 @@ export function SiteHeader({
     <>
       <header className="site-header">
         <div className="site-header-inner">
+          <button
+            type="button"
+            className="icon-button menu-button"
+            aria-label="Open navigation menu"
+            aria-expanded={open}
+            aria-controls="site-drawer"
+            onClick={() => setOpen(true)}
+          >
+            <MenuIcon width={22} height={22} />
+          </button>
           <a
             className="brand-link"
             href="/"
@@ -376,6 +388,12 @@ export function SiteHeader({
           <div className="header-spacer" />
 
           <div className="header-actions" aria-label="Account and menu">
+            <button type="button" className="icon-button header-utility-button" aria-label="Notifications" title="Notifications" onClick={() => go({ view: "dashboard" })}>
+              <BellIcon width={20} height={20} />
+            </button>
+            <button type="button" className="icon-button header-utility-button" aria-label="Wallet" title="Wallet" onClick={() => go({ view: "dashboard" })}>
+              <WalletIcon width={20} height={20} />
+            </button>
             {authStatus === "loading-session" || authStatus === "loading-profile" ? (
               <span className="mobile-status" role="status">
                 Loading account…
@@ -413,16 +431,6 @@ export function SiteHeader({
               )
             )}
 
-            <button
-              type="button"
-              className="icon-button menu-button"
-              aria-label="Open navigation menu"
-              aria-expanded={open}
-              aria-controls="site-drawer"
-              onClick={() => setOpen(true)}
-            >
-              <MenuIcon width={22} height={22} />
-            </button>
           </div>
         </div>
       </header>

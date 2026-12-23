@@ -81,8 +81,8 @@ export function AgentWorkspace({
       })
       .catch((error: unknown) => {
         if (active) {
-          console.error("Failed to load managed property photos", error);
-          setMediaError("Listing photos could not be loaded right now.");
+          console.error("Failed to load managed property media", error);
+          setMediaError("Listing media could not be loaded right now.");
         }
       });
     return () => {
@@ -213,7 +213,7 @@ export function AgentWorkspace({
                     )}
                     {media.length > 0 && (
                       <span className="agent-listing-media-count">
-                        {media.length} {media.length === 1 ? "photo" : "photos"}
+                        {media.length} {media.length === 1 ? "media item" : "media items"}
                       </span>
                     )}
                   </div>

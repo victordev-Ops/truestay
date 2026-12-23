@@ -454,6 +454,9 @@ test("public property image reads sign stable Storage paths from the public medi
     property_id: "property-id",
     storage_path,
     position,
+    media_type: "image" as const,
+    mime_type: "image/webp",
+    alt_text: null,
   }));
   const query = {
     select() {

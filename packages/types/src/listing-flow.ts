@@ -517,6 +517,7 @@ export interface ListingFinancialBreakdown {
   additionalFeesTotalMinor: number;
   oneTimeAdditionalFeesMinor: number;
   recurringAdditionalFeesMinor: number;
+  initialPackageTotalMinor: number | null;
   hasInvalidFees: boolean;
 }
 
@@ -564,6 +565,15 @@ export function listingFinancialBreakdown(draft: ListingDraft): ListingFinancial
     };
   });
 
+  const initialTotal = safePriceMinor === null
+    ? null
+    : BigInt(safePriceMinor) + BigInt(oneTimeAdditionalFeesMinor);
+  const initialPackageTotalMinor =
+    initialTotal !== null && initialTotal <= BigInt(Number.MAX_SAFE_INTEGER)
+      ? Number(initialTotal)
+      : null;
+  if (initialTotal !== null && initialPackageTotalMinor === null) hasInvalidFees = true;
+
   return {
     priceMinor: safePriceMinor,
     maintenanceFeeMinor: safeMaintenanceMinor,
@@ -571,6 +581,7 @@ export function listingFinancialBreakdown(draft: ListingDraft): ListingFinancial
     additionalFeesTotalMinor,
     oneTimeAdditionalFeesMinor,
     recurringAdditionalFeesMinor,
+    initialPackageTotalMinor,
     hasInvalidFees,
   };
 }

@@ -196,8 +196,8 @@ export function AgentWorkspace({
       })
       .catch((error: unknown) => {
         if (active) {
-          console.error("Failed to load managed property photos", error);
-          setMediaError("Listing photos could not be loaded right now.");
+          console.error("Failed to load managed property media", error);
+          setMediaError("Listing media could not be loaded right now.");
         }
       });
     return () => {
@@ -609,14 +609,18 @@ export function AgentWorkspace({
                 <article className="ws-prop-card agent-listing-card" key={property.id}>
                   <div className="agent-listing-media">
                     {cover?.url ? (
-                      // eslint-disable-next-line @next/next/no-img-element
-                      <img src={cover.url} alt={property.title} />
+                      cover.media_type === "video" ? (
+                        <video src={cover.url} controls playsInline preload="metadata" aria-label={`${property.title} video preview`} />
+                      ) : (
+                        // eslint-disable-next-line @next/next/no-img-element
+                        <img src={cover.url} alt={property.title} />
+                      )
                     ) : (
                       <span aria-hidden="true">{property.property_type.replaceAll("_", " ")}</span>
                     )}
                     {media.length > 0 && (
                       <span className="agent-listing-media-count">
-                        {media.length} {media.length === 1 ? "photo" : "photos"}
+                        {media.length} {media.length === 1 ? "media item" : "media items"}
                       </span>
                     )}
                   </div>

@@ -146,6 +146,15 @@ export interface PublicPropertyImage {
   position: number;
 }
 
+export interface PublicPropertyMediaItem extends PublicPropertyImage {
+  mediaType: "image" | "video";
+  mimeType: string;
+  altText: string | null;
+}
+
+export type PublicPropertyFee =
+  Database["public"]["Views"]["public_property_fees"]["Row"];
+
 export interface PublishPropertyListingInput {
   ownerName: string;
   ownerIsCurrentUser: boolean;
@@ -499,15 +508,15 @@ export async function listPublishedProperties(
   return data ?? [];
 }
 
-export async function listPublishedPropertyImages(
+export async function listPublishedPropertyMedia(
   client: TrueStaySupabaseClient,
   propertyIds: string[],
-): Promise<PublicPropertyImage[]> {
+): Promise<PublicPropertyMediaItem[]> {
   if (propertyIds.length === 0) return [];
 
   const { data: media, error } = await client
     .from("public_property_media")
-    .select("property_id, storage_path, position")
+    .select("property_id, storage_path, position, media_type, mime_type, alt_text")
     .in("property_id", propertyIds)
     .order("position", { ascending: true });
 
@@ -529,15 +538,46 @@ export async function listPublishedPropertyImages(
   );
 
   if (media.some((item) => !urlByPath.get(item.storage_path))) {
-    throw new Error("Unable to create secure URLs for all published property photos.");
+    throw new Error("Unable to create secure URLs for all published property media.");
   }
 
   return media.flatMap((item) => {
     const url = urlByPath.get(item.storage_path);
     return url
-      ? [{ propertyId: item.property_id, url, position: item.position }]
+      ? [{
+          propertyId: item.property_id,
+          url,
+          position: item.position,
+          mediaType: item.media_type,
+          mimeType: item.mime_type,
+          altText: item.alt_text,
+        }]
       : [];
   });
+}
+
+/** Preserve image-only semantics for cards and feeds that render an <img>. */
+export async function listPublishedPropertyImages(
+  client: TrueStaySupabaseClient,
+  propertyIds: string[],
+): Promise<PublicPropertyImage[]> {
+  const media = await listPublishedPropertyMedia(client, propertyIds);
+  return media
+    .filter((item) => item.mediaType === "image")
+    .map(({ propertyId, url, position }) => ({ propertyId, url, position }));
+}
+
+export async function listPublishedPropertyFees(
+  client: TrueStaySupabaseClient,
+  propertyId: string,
+): Promise<PublicPropertyFee[]> {
+  const { data, error } = await client
+    .from("public_property_fees")
+    .select("*")
+    .eq("property_id", propertyId)
+    .order("created_at", { ascending: true });
+  if (error) throw error;
+  return data ?? [];
 }
 
 export async function listPublishedPropertyAmenities(
@@ -2190,6 +2230,7 @@ export interface ManagedPropertyMedia {
   property_id: string;
   storage_path: string;
   mime_type: string;
+  media_type: "image" | "video";
   position: number;
   url: string | null;
 }
@@ -2209,7 +2250,7 @@ export interface ManagedPropertySummary {
   > | null;
 }
 
-/** Load signed URLs for managed (including draft) property images. */
+/** Load signed URLs and media metadata for managed (including draft) property media. */
 export async function listManagedPropertyMedia(
   client: TrueStaySupabaseClient,
   propertyIds: string[],
@@ -2218,7 +2259,7 @@ export async function listManagedPropertyMedia(
 
   const { data: media, error } = await client
     .from("property_media")
-    .select("id, property_id, storage_path, mime_type, position")
+    .select("id, property_id, storage_path, mime_type, media_type, position")
     .in("property_id", propertyIds)
     .order("position", { ascending: true });
   if (error) throw error;

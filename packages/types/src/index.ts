@@ -659,3 +659,4 @@ export interface PaymentTransaction {
   updatedAt: string;
 }
 export * from "./workspace.ts";
+export * from "./property-fees.ts";

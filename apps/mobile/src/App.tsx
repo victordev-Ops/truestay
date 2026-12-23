@@ -46,6 +46,7 @@ import { ServiceCategoryView, ServicesView } from "./ModuleViews";
 import { PropertiesView } from "./PropertiesView";
 import { PropertyDetailView } from "./PropertyDetailView";
 import { SiteHeader } from "./SiteHeader";
+import { TermsView } from "./TermsView";
 import {
   type AccountScreenId,
   type Destination,
@@ -751,6 +752,9 @@ export default function App() {
       case "onboarding":
         setView("onboarding");
         break;
+      case "terms":
+        setView("terms");
+        break;
     }
   }
 
@@ -1360,6 +1364,7 @@ export default function App() {
       );
     }
     if (view === "account") return renderAccount();
+    if (view === "terms") return <TermsView onBack={() => navigate({ view: "home" })} />;
     return <HomeView client={client} onNavigate={navigate} />;
   }
 

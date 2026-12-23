@@ -14,7 +14,8 @@ export type RootView =
   | "signup"
   | "forgot"
   | "reset"
-  | "onboarding";
+  | "onboarding"
+  | "terms";
 
 export interface PropertySearchParams {
   query?: string;
@@ -42,7 +43,8 @@ export type Destination =
   | { view: "signup" }
   | { view: "forgot" }
   | { view: "reset" }
-  | { view: "onboarding" };
+  | { view: "onboarding" }
+  | { view: "terms" };
 
 export const HOME_SEARCH_MODES = ["rent", "sale", "commercial"] as const;
 export type HomeSearchMode = (typeof HOME_SEARCH_MODES)[number];
@@ -110,6 +112,7 @@ export function destinationFromHref(href: string): Destination | null {
     if (id) return { view: "service", id };
   }
   if (href === "/bills" || href.startsWith("/bills#")) return { view: "bills" };
+  if (href === "/terms") return { view: "terms" };
   if (href === "/dashboard") return { view: "dashboard" };
   if (href === "/list-property") return { view: "listing" };
   if (href === "/account" || href.startsWith("/account/")) {

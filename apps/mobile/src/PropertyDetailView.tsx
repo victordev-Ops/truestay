@@ -2,9 +2,12 @@ import { useEffect, useState } from "react";
 import {
   getPublishedPropertyBySlug,
   listPublishedPropertyAmenities,
-  listPublishedPropertyImages,
+  listPublishedPropertyFees,
+  listPublishedPropertyMedia,
   type PublicProperty,
   type PublicPropertyAmenity,
+  type PublicPropertyFee,
+  type PublicPropertyMediaItem,
   type TrueStaySupabaseClient,
 } from "@truestay/data-access";
 import {
@@ -16,8 +19,36 @@ import {
 } from "./icons";
 import { formatPropertyPrice } from "./PropertyCards";
 import type { NavigationHandler } from "./discovery-feed";
+import { publishedPropertyFeeBreakdown, propertyFeeFrequencyLabel, propertyFeeLabel } from "@truestay/types";
 
 type DetailState = "loading" | "ready" | "not-found" | "error";
+
+function money(minor: number, currency: string) {
+  return new Intl.NumberFormat("en-NG", { style: "currency", currency, maximumFractionDigits: 0 }).format(minor / 100);
+}
+function PropertyFeeSummary({ property, fees }: { property: PublicProperty; fees: PublicPropertyFee[] }) {
+  const currency = property.currency || "NGN";
+  const breakdown = publishedPropertyFeeBreakdown(Number(property.price_minor || 0), fees);
+  const base = breakdown.basePriceMinor;
+  return (
+    <section className="detail-fee-summary" aria-label="Full property cost breakdown">
+      <h2>Price &amp; additional fees</h2>
+      <div className="detail-fee-row"><span>{property.purpose === "rent" ? "Advertised rent" : "Property price"}</span><strong>{money(base, currency)}</strong></div>
+      {property.maintenance_fee_minor !== null && Number(property.maintenance_fee_minor) > 0 && (
+        <div className="detail-fee-row"><span>Maintenance (recurring)</span><strong>{money(Number(property.maintenance_fee_minor), currency)}</strong></div>
+      )}
+      {breakdown.lines.map(({ fee, amountMinor }) => (
+        <div className="detail-fee-row" key={fee.id}>
+          <span>{propertyFeeLabel(fee)} <small>{propertyFeeFrequencyLabel(fee.frequency)}{fee.amount_basis === "percentage" ? ` · ${Number(fee.percentage_basis_points || 0) / 100}% of price` : ""}</small></span>
+          <strong>{money(amountMinor, currency)}</strong>
+        </div>
+      ))}
+      <div className="detail-fee-total"><span>Initial package total <small>Advertised price + one-time fees</small></span><strong>{breakdown.isSafe ? money(breakdown.initialPackageTotalMinor, currency) : "Total unavailable"}</strong></div>
+      {breakdown.recurringLines.length > 0 && <p className="detail-fee-note">Recurring fees are shown separately and are not added to the one-time package total.</p>}
+      {fees.length === 0 && <p className="detail-fee-note">No additional fees have been declared for this listing.</p>}
+    </section>
+  );
+}
 
 export function PropertyDetailView({
   client,
@@ -33,8 +64,9 @@ export function PropertyDetailView({
   const [state, setState] = useState<DetailState>("loading");
   const [reloadKey, setReloadKey] = useState(0);
   const [property, setProperty] = useState<PublicProperty | null>(null);
-  const [coverImageUrl, setCoverImageUrl] = useState<string | undefined>();
+  const [media, setMedia] = useState<PublicPropertyMediaItem[]>([]);
   const [amenities, setAmenities] = useState<PublicPropertyAmenity[]>([]);
+  const [fees, setFees] = useState<PublicPropertyFee[]>([]);
   const [listingMediaError, setListingMediaError] = useState("");
 
   useEffect(() => {
@@ -46,8 +78,9 @@ export function PropertyDetailView({
     let active = true;
     setState("loading");
     setProperty(null);
-    setCoverImageUrl(undefined);
+    setMedia([]);
     setAmenities([]);
+    setFees([]);
     setListingMediaError("");
 
     getPublishedPropertyBySlug(client, slug)
@@ -61,13 +94,19 @@ export function PropertyDetailView({
         setState("ready");
 
         try {
-          const [images, propertyAmenities] = await Promise.all([
-            listPublishedPropertyImages(client, [row.id]),
+          const [mediaResult, amenitiesResult, feesResult] = await Promise.allSettled([
+            listPublishedPropertyMedia(client, [row.id]),
             listPublishedPropertyAmenities(client, row.id),
+            listPublishedPropertyFees(client, row.id),
           ]);
           if (!active) return;
-          setCoverImageUrl(images[0]?.url);
-          setAmenities(propertyAmenities);
+          if (amenitiesResult.status === "fulfilled") setAmenities(amenitiesResult.value);
+          if (feesResult.status === "fulfilled") setFees(feesResult.value);
+          if (mediaResult.status === "fulfilled") setMedia(mediaResult.value);
+          else throw mediaResult.reason;
+          if (amenitiesResult.status === "rejected" || feesResult.status === "rejected") {
+            setListingMediaError("Some listing features or fee details could not be loaded.");
+          }
         } catch (error) {
           console.error("Failed to load published property media and amenities", error);
           if (active) {
@@ -172,17 +211,24 @@ export function PropertyDetailView({
 
         <div className="detail-layout">
           <article>
-            <div className={`detail-media ${coverImageUrl ? "has-image" : ""}`}>
-              {coverImageUrl && (
-                <img
-                  className="detail-cover-image"
-                  src={coverImageUrl}
-                  alt={property.title}
-                />
-              )}
+            <div className={`detail-media ${media.length ? "has-image" : ""}`}>
+              {media[0] && (media[0].mediaType === "video" ? (
+                <video className="detail-cover-image" src={media[0].url} controls playsInline preload="metadata" aria-label={`${property.title} video`} />
+              ) : (
+                <img className="detail-cover-image" src={media[0].url} alt={media[0].altText || property.title} />
+              ))}
               <span>{property.purpose === "rent" ? "For rent" : "For sale"}</span>
               <strong>{property.property_type.replaceAll("_", " ")}</strong>
             </div>
+            {media.length > 1 && (
+              <div className="detail-media-gallery" aria-label="All property photos and videos">
+                {media.slice(1).map((item) => item.mediaType === "video" ? (
+                  <video key={item.position} src={item.url} controls playsInline preload="metadata" aria-label={`${property.title} video ${item.position + 1}`} />
+                ) : (
+                  <img key={item.position} src={item.url} alt={item.altText || `${property.title} photo ${item.position + 1}`} loading="lazy" />
+                ))}
+              </div>
+            )}
 
             <p className="property-location">
               <MapPinIcon width={15} height={15} />
@@ -193,16 +239,7 @@ export function PropertyDetailView({
               {formatPropertyPrice(property)}
               <span>{property.purpose === "rent" ? " / rent" : " / sale"}</span>
             </p>
-            {property.maintenance_fee_minor !== null && (
-              <p className="detail-maintenance">
-                Maintenance:{" "}
-                {new Intl.NumberFormat("en-NG", {
-                  style: "currency",
-                  currency: property.currency || "NGN",
-                  maximumFractionDigits: 0,
-                }).format(Number(property.maintenance_fee_minor) / 100)}
-              </p>
-            )}
+            <PropertyFeeSummary property={property} fees={fees} />
 
             <div className="detail-facts">
               <div>

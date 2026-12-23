@@ -14,7 +14,6 @@ import {
   AMENITY_GROUPS,
   BHK_OPTIONS,
   HOME_TYPE_OPTIONS,
-  LISTING_DECLARATION_TEXT,
   LISTING_STEPS,
   MAX_ADDITIONAL_FEES,
   MEDIA_SLOT_COUNT,
@@ -60,6 +59,7 @@ import {
 } from "./listing-helpers";
 import { CustomSelect } from "./CustomSelect";
 import { LocationPicker } from "./LocationPicker";
+import { TermsView } from "./TermsView";
 
 type MobileMediaItem = {
   name: string;
@@ -121,6 +121,7 @@ export function ListingFlow({
   const [saving, setSaving] = useState<"draft" | "publish" | null>(null);
   const [lastSaveAction, setLastSaveAction] = useState<"draft" | "publish" | null>(null);
   const [submitted, setSubmitted] = useState<SubmitResult | null>(null);
+  const [termsOpen, setTermsOpen] = useState(false);
   const [summary, setSummary] = useState<ManagedPropertySummary | null>(null);
   const [summaryLoading, setSummaryLoading] = useState(false);
   const [summaryError, setSummaryError] = useState("");
@@ -481,6 +482,9 @@ export function ListingFlow({
                   <dt>Amenities</dt>
                   <dd>{summary.amenities.length ? summary.amenities.map((item) => item.name).join(", ") : "Not specified"}</dd>
                 </div>
+                {breakdown.maintenanceFeeMinor !== null && (
+                  <div><dt>Maintenance (recurring)</dt><dd>{formatMinorUnits(breakdown.maintenanceFeeMinor)}</dd></div>
+                )}
                 <div>
                   <dt>Additional property fees</dt>
                   <dd>
@@ -518,9 +522,11 @@ export function ListingFlow({
 
             {summary && summary.media.some((item) => item.url) && (
               <div className="m-lf-review-photos" aria-label="Saved listing photos">
-                {summary.media.map((item) =>
-                  item.url ? <img key={item.id} src={item.url} alt="Saved property photo" /> : null,
-                )}
+                {summary.media.map((item) => item.url ? (
+                  item.media_type === "video" ? (
+                    <video key={item.id} src={item.url} controls playsInline preload="metadata" aria-label="Saved property video" />
+                  ) : <img key={item.id} src={item.url} alt="Saved property photo" />
+                ) : null)}
               </div>
             )}
 
@@ -1048,7 +1054,8 @@ export function ListingFlow({
               </div>
 
               <dl className="m-lf-summary">
-                <div><dt>Location</dt><dd>{[resolveCityName(draft), resolveStateName(draft)].filter(Boolean).join(", ")}</dd></div>
+                <div><dt>Listing title</dt><dd>{listingTitle(draft)}</dd></div>
+                <div><dt>Location</dt><dd>{[draft.area, resolveCityName(draft), resolveStateName(draft)].filter(Boolean).join(", ")}</dd></div>
                 <div><dt>Type</dt><dd>{categoryLabel(draft.propertyCategory)} · {adTypeLabelLocal(draft)}</dd></div>
                 <div><dt>Home</dt><dd>{homeTypeLabelLocal(draft.homeType)} · {bhkLabel(draft.bhk)}</dd></div>
                 <div><dt>{purposeForDraft(draft) === "rent" ? "Rent" : "Price"}</dt><dd>{formatNaira(draft.expectedRent)}</dd></div>
@@ -1058,9 +1065,17 @@ export function ListingFlow({
                   <dt>Additional property fees</dt>
                   <dd>
                     {draft.additionalFees.length
-                      ? draft.additionalFees.map((fee) => `${fee.customLabel || fee.type}: ${additionalFeeDisplay(fee)}`).join("; ")
+                      ? draft.additionalFees.map((fee) => {
+                        const line = breakdown.lines.find((item) => item.id === fee.id);
+                        return `${fee.customLabel || fee.type}: ${line?.amountMinor === null || line?.amountMinor === undefined ? "Amount unavailable" : formatMinorUnits(line.amountMinor)} (${additionalFeeDisplay(fee)})`;
+                      }).join("; ")
                       : "None added"}
                   </dd>
+                </div>
+                <div className="m-lf-review-package-total">
+                  <dt>Initial package total</dt>
+                  <dd>{breakdown.initialPackageTotalMinor === null || breakdown.hasInvalidFees ? "Review price and fee amounts" : formatMinorUnits(breakdown.initialPackageTotalMinor)}</dd>
+                  <small>Advertised price plus one-time additional fees. Recurring fees are shown separately.</small>
                 </div>
                 <div>
                   <dt>Amenities</dt>
@@ -1086,7 +1101,7 @@ export function ListingFlow({
                 />
                 <span>
                   <strong>Publication declaration (required to publish)</strong>
-                  {LISTING_DECLARATION_TEXT}
+                  I confirm that this listing is accurate, that I have authority to advertise the property, and that its photos and fees are complete. I understand that TrueStay may remove inaccurate or unauthorized listings and that publication is not identity or property verification. <a className="m-lf-terms-link" href="/terms" onClick={(event) => { event.preventDefault(); setTermsOpen(true); }}>Read the Terms of Use</a>.
                 </span>
               </label>
               <p className="m-lf-hint">
@@ -1144,6 +1159,11 @@ export function ListingFlow({
           </>
         )}
       </footer>
+      {termsOpen && (
+        <div className="m-terms-overlay" role="dialog" aria-modal="true" aria-label="Terms of Use">
+          <TermsView onBack={() => setTermsOpen(false)} backLabel="Back to listing" />
+        </div>
+      )}
     </main>
   );
 }

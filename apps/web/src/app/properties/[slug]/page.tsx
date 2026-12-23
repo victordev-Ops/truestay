@@ -14,11 +14,15 @@ import { SiteHeader } from "@/components/site-header";
 import {
   getPublishedPropertyBySlug,
   listPublishedPropertyAmenities,
-  listPublishedPropertyImages,
+  listPublishedPropertyFees,
+  listPublishedPropertyMedia,
   type PublicProperty,
   type PublicPropertyAmenity,
+  type PublicPropertyFee,
+  type PublicPropertyMediaItem,
 } from "@truestay/data-access";
 import { getSupabasePublicServerClient } from "@/lib/supabase-public-server";
+import { publishedPropertyFeeBreakdown, propertyFeeFrequencyLabel, propertyFeeLabel } from "@truestay/types";
 
 type DetailParams = { slug: string };
 
@@ -52,6 +56,34 @@ export async function generateMetadata({
   };
 }
 
+function money(minor: number, currency: string) {
+  return new Intl.NumberFormat("en-NG", { style: "currency", currency, maximumFractionDigits: 0 }).format(minor / 100);
+}
+
+function PropertyFeeSummary({ property, fees }: { property: PublicProperty; fees: PublicPropertyFee[] }) {
+  const currency = property.currency || "NGN";
+  const breakdown = publishedPropertyFeeBreakdown(Number(property.price_minor || 0), fees);
+  const base = breakdown.basePriceMinor;
+  return (
+    <section className="detail-fee-summary" aria-label="Full property cost breakdown">
+      <h2>Price &amp; additional fees</h2>
+      <div className="detail-fee-row"><span>{property.purpose === "rent" ? "Advertised rent" : "Property price"}</span><strong>{money(base, currency)}</strong></div>
+      {property.maintenance_fee_minor !== null && Number(property.maintenance_fee_minor) > 0 && (
+        <div className="detail-fee-row"><span>Maintenance (recurring)</span><strong>{money(Number(property.maintenance_fee_minor), currency)}</strong></div>
+      )}
+      {breakdown.lines.map(({ fee, amountMinor }) => (
+        <div className="detail-fee-row" key={fee.id}>
+          <span>{propertyFeeLabel(fee)} <small>{propertyFeeFrequencyLabel(fee.frequency)}{fee.amount_basis === "percentage" ? ` · ${Number(fee.percentage_basis_points || 0) / 100}% of price` : ""}</small></span>
+          <strong>{money(amountMinor, currency)}</strong>
+        </div>
+      ))}
+      <div className="detail-fee-total"><span>Initial package total <small>Advertised price + one-time fees</small></span><strong>{breakdown.isSafe ? money(breakdown.initialPackageTotalMinor, currency) : "Total unavailable"}</strong></div>
+      {breakdown.recurringLines.length > 0 && <p className="detail-fee-note">Recurring fees are listed separately above and are not added to the one-time package total.</p>}
+      {fees.length === 0 && <p className="detail-fee-note">No additional fees have been declared for this listing.</p>}
+    </section>
+  );
+}
+
 export default async function PropertyDetailPage({
   params,
 }: {
@@ -68,18 +100,25 @@ export default async function PropertyDetailPage({
     [property.area, property.city, property.state].filter(Boolean).join(", ") ||
     "Location available on request";
   const client = getSupabasePublicServerClient();
-  let coverImageUrl: string | undefined;
+  let media: PublicPropertyMediaItem[] = [];
   let amenities: PublicPropertyAmenity[] = [];
+  let fees: PublicPropertyFee[] = [];
   let listingMediaError = "";
 
   if (client) {
     try {
-      const [images, propertyAmenities] = await Promise.all([
-        listPublishedPropertyImages(client, [property.id]),
+      const [mediaResult, amenitiesResult, feesResult] = await Promise.allSettled([
+        listPublishedPropertyMedia(client, [property.id]),
         listPublishedPropertyAmenities(client, property.id),
+        listPublishedPropertyFees(client, property.id),
       ]);
-      coverImageUrl = images[0]?.url;
-      amenities = propertyAmenities;
+      if (amenitiesResult.status === "fulfilled") amenities = amenitiesResult.value;
+      if (feesResult.status === "fulfilled") fees = feesResult.value;
+      if (mediaResult.status === "fulfilled") media = mediaResult.value;
+      else throw mediaResult.reason;
+      if (amenitiesResult.status === "rejected" || feesResult.status === "rejected") {
+        listingMediaError = "Some listing features or fee details could not be loaded.";
+      }
     } catch (error) {
       console.error("Failed to load published property media and amenities", error);
       listingMediaError = "Some property photos or features could not be loaded.";
@@ -99,14 +138,26 @@ export default async function PropertyDetailPage({
 
           <div className="detail-layout">
             <article>
-              <div className={`detail-media ${coverImageUrl ? "has-image" : ""}`}>
-                {coverImageUrl && (
+              <div className={`detail-media ${media.length ? "has-image" : ""}`}>
+                {media[0] && (media[0].mediaType === "video" ? (
+                  <video className="detail-cover-image" src={media[0].url} controls playsInline preload="metadata" aria-label={`${property.title} video`} />
+                ) : (
                   // eslint-disable-next-line @next/next/no-img-element
-                  <img className="detail-cover-image" src={coverImageUrl} alt={property.title} />
-                )}
+                  <img className="detail-cover-image" src={media[0].url} alt={media[0].altText || property.title} />
+                ))}
                 <span>{property.purpose === "rent" ? "For rent" : "For sale"}</span>
                 <strong>{property.property_type.replaceAll("_", " ")}</strong>
               </div>
+              {media.length > 1 && (
+                <div className="detail-media-gallery" aria-label="All property photos and videos">
+                  {media.slice(1).map((item) => item.mediaType === "video" ? (
+                    <video key={item.position} src={item.url} controls playsInline preload="metadata" aria-label={`${property.title} video ${item.position + 1}`} />
+                  ) : (
+                    // eslint-disable-next-line @next/next/no-img-element
+                    <img key={item.position} src={item.url} alt={item.altText || `${property.title} photo ${item.position + 1}`} loading="lazy" />
+                  ))}
+                </div>
+              )}
 
               <p className="property-location">
                 <MapPinIcon width={15} height={15} />
@@ -117,16 +168,7 @@ export default async function PropertyDetailPage({
                 {formatPropertyPrice(property)}
                 <span>{property.purpose === "rent" ? " / rent" : " / sale"}</span>
               </p>
-              {property.maintenance_fee_minor !== null && (
-                <p className="detail-maintenance">
-                  Maintenance:{" "}
-                  {new Intl.NumberFormat("en-NG", {
-                    style: "currency",
-                    currency: property.currency || "NGN",
-                    maximumFractionDigits: 0,
-                  }).format(Number(property.maintenance_fee_minor) / 100)}
-                </p>
-              )}
+              <PropertyFeeSummary property={property} fees={fees} />
 
               <div className="detail-facts">
                 <div>

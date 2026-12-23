@@ -41,7 +41,6 @@ import {
   AMENITY_GROUPS,
   BHK_OPTIONS,
   HOME_TYPE_OPTIONS,
-  LISTING_DECLARATION_TEXT,
   LISTING_STEPS,
   MAX_ADDITIONAL_FEES,
   MEDIA_SLOT_COUNT,
@@ -686,8 +685,12 @@ export function ListingFlowClient() {
               <div className="lf-media-grid lf-review-media-grid" aria-label="Saved listing photos">
                 {summary.media.map((item) =>
                   item.url ? (
-                    // eslint-disable-next-line @next/next/no-img-element
-                    <img key={item.id} className="lf-review-photo" src={item.url} alt="Saved property photo" />
+                    item.media_type === "video" ? (
+                      <video key={item.id} className="lf-review-photo" src={item.url} controls playsInline preload="metadata" aria-label="Saved property video" />
+                    ) : (
+                      // eslint-disable-next-line @next/next/no-img-element
+                      <img key={item.id} className="lf-review-photo" src={item.url} alt="Saved property photo" />
+                    )
                   ) : null,
                 )}
               </div>
@@ -1463,7 +1466,8 @@ export function ListingFlowClient() {
                 </div>
 
                 <div className="lf-summary lf-review-summary">
-                  <div><span>Location</span><strong>{[resolveCityName(draft), resolveStateName(draft)].filter(Boolean).join(", ")}</strong></div>
+                  <div><span>Listing title</span><strong>{listingTitle(draft)}</strong></div>
+                  <div><span>Location</span><strong>{[draft.area, resolveCityName(draft), resolveStateName(draft)].filter(Boolean).join(", ")}</strong></div>
                   <div>
                     <span>Property</span>
                     <strong>{categoryLabel(draft.propertyCategory)} · {homeTypeLabel(draft.homeType)} · {adTypeLabel(draft.adType)}</strong>
@@ -1480,13 +1484,24 @@ export function ListingFlowClient() {
                     <span>Owner / ownership party</span>
                     <strong>{draft.ownerName.trim() || "Property owner"}</strong>
                   </div>
+                  {breakdown.maintenanceFeeMinor !== null && (
+                    <div><span>Maintenance (recurring)</span><strong>{formatMinorUnits(breakdown.maintenanceFeeMinor)}</strong></div>
+                  )}
                   <div>
                     <span>Additional property fees</span>
                     <strong>
                       {draft.additionalFees.length
-                        ? draft.additionalFees.map((fee) => `${fee.customLabel || fee.type}: ${additionalFeeDisplay(fee)}`).join("; ")
+                        ? draft.additionalFees.map((fee) => {
+                          const line = breakdown.lines.find((item) => item.id === fee.id);
+                          return `${fee.customLabel || fee.type}: ${line?.amountMinor === null || line?.amountMinor === undefined ? "Amount unavailable" : formatMinorUnits(line.amountMinor)} (${additionalFeeDisplay(fee)})`;
+                        }).join("; ")
                         : "None added"}
                     </strong>
+                  </div>
+                  <div className="lf-review-package-total">
+                    <span>Initial package total</span>
+                    <strong>{breakdown.initialPackageTotalMinor === null || breakdown.hasInvalidFees ? "Review price and fee amounts" : formatMinorUnits(breakdown.initialPackageTotalMinor)}</strong>
+                    <small>Advertised price plus one-time additional fees. Recurring fees are shown separately.</small>
                   </div>
                   <div>
                     <span>Amenities</span>
@@ -1508,7 +1523,7 @@ export function ListingFlowClient() {
                     />
                     <span>
                       <strong>Publication declaration (required to publish)</strong>
-                      {LISTING_DECLARATION_TEXT}
+                      I confirm that this listing is accurate, that I have authority to advertise the property, and that its photos and fees are complete. I understand that TrueStay may remove inaccurate or unauthorized listings and that publication is not identity or property verification. <Link href="/terms" className="lf-terms-link">Read the Terms of Use</Link>.
                     </span>
                   </label>
                   <p className="lf-field-note">

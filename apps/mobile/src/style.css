@@ -1412,7 +1412,8 @@ a { color: inherit; }
   gap: 8px;
   margin-top: 12px;
 }
-.m-lf-review-photos img {
+.m-lf-review-photos img,
+.m-lf-review-photos video {
   width: 100%;
   aspect-ratio: 1;
   object-fit: cover;
@@ -1511,3 +1512,6 @@ a { color: inherit; }
   .m-lf-option-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
   .m-lf-photo-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
 }
+
+.m-terms-overlay { position: fixed; inset: 0; z-index: 500; overflow-y: auto; background: #F2EEE6; padding: env(safe-area-inset-top) 0 env(safe-area-inset-bottom); }
+.m-terms-overlay .terms-content { min-height: 100%; padding-bottom: 40px; }

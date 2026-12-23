@@ -22,6 +22,8 @@ import { PROFILE_UPDATED_EVENT, destinationForRole } from "@/lib/auth";
 import {
   ArrowRightIcon,
   BuildingIcon,
+  BellIcon,
+  WalletIcon,
   ChartIcon,
   ChevronRightIcon,
   CloseIcon,
@@ -522,6 +524,16 @@ export function SiteHeader() {
     <>
       <header className="site-header">
         <div className="site-header-inner">
+          <button
+            type="button"
+            className="icon-button menu-button"
+            aria-label="Open navigation menu"
+            aria-expanded={open}
+            aria-controls="site-drawer"
+            onClick={() => setOpen(true)}
+          >
+            <MenuIcon width={22} height={22} />
+          </button>
           <Link className="brand-link" href="/" aria-label="TrueStay home">
             <Image
               src="/brand/truestay-logo-light.svg"
@@ -568,6 +580,12 @@ export function SiteHeader() {
           <div className="header-spacer" />
 
           <div className="header-actions" aria-label="Account and menu">
+            <Link className="icon-button header-utility-button" href="/dashboard" aria-label="Notifications" title="Notifications">
+              <BellIcon width={20} height={20} />
+            </Link>
+            <Link className="icon-button header-utility-button" href="/dashboard" aria-label="Wallet" title="Wallet">
+              <WalletIcon width={20} height={20} />
+            </Link>
             {signedIn ? (
               <Link
                 className="header-profile-link"
@@ -590,16 +608,6 @@ export function SiteHeader() {
               )
             )}
 
-            <button
-              type="button"
-              className="icon-button menu-button"
-              aria-label="Open navigation menu"
-              aria-expanded={open}
-              aria-controls="site-drawer"
-              onClick={() => setOpen(true)}
-            >
-              <MenuIcon width={22} height={22} />
-            </button>
           </div>
         </div>
       </header>
