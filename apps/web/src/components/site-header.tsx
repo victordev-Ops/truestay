@@ -11,9 +11,9 @@ import {
   signOutCurrentUser,
 } from "@truestay/data-access";
 import {
+  SELF_SERVICE_ROLES,
   roleCanManageProperties,
   roleDisplayName,
-  roleWorkspaceInfo,
   type UserRole,
   type SelfServiceRole,
 } from "@truestay/types";
@@ -21,7 +21,6 @@ import { getSupabaseBrowserClient } from "@/lib/supabase-browser";
 import { PROFILE_UPDATED_EVENT, destinationForRole } from "@/lib/auth";
 import {
   ArrowRightIcon,
-  BellIcon,
   BuildingIcon,
   ChartIcon,
   ChevronRightIcon,
@@ -41,7 +40,6 @@ import {
   UserIcon,
   UserPlusIcon,
   UsersIcon,
-  WalletIcon,
   WrenchIcon,
 } from "./icons";
 
@@ -310,11 +308,16 @@ export function SiteHeader() {
 
   async function switchHeaderRole(nextRole: SelfServiceRole) {
     const client = getSupabaseBrowserClient();
-    if (!client || !user || switchingRole) return;
+    if (!client || !user || switchingRole || role === "admin") return;
+    if (nextRole === role) {
+      setRoleMenuOpen(false);
+      return;
+    }
     setSwitchingRole(nextRole);
     setRoleMenuError("");
     try {
       await activateSelfServiceRole(client, nextRole);
+      setUser((current) => (current ? { ...current, role: nextRole } : current));
       setRoleMenuOpen(false);
       setSwitchingRole(null);
       window.dispatchEvent(new Event(PROFILE_UPDATED_EVENT));
@@ -329,7 +332,6 @@ export function SiteHeader() {
   const signedIn = Boolean(user);
   const role = user?.role ?? null;
   const canManageProperties = roleCanManageProperties(role);
-  const workspace = roleWorkspaceInfo(role);
 
   const navGroups: NavGroup[] = [
     {
@@ -520,17 +522,6 @@ export function SiteHeader() {
     <>
       <header className="site-header">
         <div className="site-header-inner">
-          <button
-            type="button"
-            className="icon-button menu-button"
-            aria-label="Open navigation menu"
-            aria-expanded={open}
-            aria-controls="site-drawer"
-            onClick={() => setOpen(true)}
-          >
-            <MenuIcon width={22} height={22} />
-          </button>
-
           <Link className="brand-link" href="/" aria-label="TrueStay home">
             <Image
               src="/brand/truestay-logo-light.svg"
@@ -576,105 +567,39 @@ export function SiteHeader() {
 
           <div className="header-spacer" />
 
-          <div className="header-actions" aria-label="Account shortcuts">
-            <Link
-              className="icon-button"
-              href="/bills"
-              aria-label="Bills and payments"
-            >
-              <WalletIcon width={21} height={21} />
-            </Link>
-            <Link
-              className="icon-button"
-              href="/account"
-              aria-label="Account settings"
-            >
-              <BellIcon width={21} height={21} />
-            </Link>
-
+          <div className="header-actions" aria-label="Account and menu">
             {signedIn ? (
-              <>
-
-                <Link
-                  className="header-avatar header-desktop-only"
-                  href="/account"
-                  aria-label="Open your account"
-                >
-                  <span aria-hidden="true">{initialsFor(user?.name ?? "", user?.email ?? null)}</span>
-                </Link>
-                {role !== "admin" && (
-                  <div className="header-role-switcher" ref={roleMenuRef}>
-                    <button
-                      type="button"
-                      className="icon-button header-role-trigger"
-                      aria-label="Switch account role"
-                      aria-haspopup="menu"
-                      aria-expanded={roleMenuOpen}
-                      onClick={() => {
-                        setRoleMenuOpen((value) => !value);
-                        setRoleMenuError("");
-                      }}
-                    >
-                      <span aria-hidden="true">⋮</span>
-                    </button>
-                    {roleMenuOpen && (
-                      <div className="header-role-menu" role="menu" aria-label="Switch role">
-                        <span className="header-role-menu-title">Switch workspace</span>
-                        {(["tenant", "agent", "landlord"] as SelfServiceRole[]).map((nextRole) => (
-                          <button
-                            type="button"
-                            role="menuitem"
-                            key={nextRole}
-                            className={`header-role-option ${role === nextRole ? "active" : ""}`}
-                            disabled={switchingRole !== null}
-                            onClick={() => void switchHeaderRole(nextRole)}
-                          >
-                            <span>{roleDisplayName(nextRole)}</span>
-                            {switchingRole === nextRole ? (
-                              <span className="header-role-option-state">Switching…</span>
-                            ) : role === nextRole ? (
-                              <span className="header-role-option-state">Current</span>
-                            ) : null}
-                          </button>
-                        ))}
-                        {roleMenuError && <p className="header-role-menu-error" role="alert">{roleMenuError}</p>}
-                        <Link className="header-role-manage" href="/account/roles" onClick={() => setRoleMenuOpen(false)}>
-                          Manage all roles
-                        </Link>
-                      </div>
-                    )}
-                  </div>
-                )}
-                <Link
-                  className="header-cta header-post-cta header-desktop-only"
-                  href={canManageProperties ? "/list-property" : workspace.primaryCtaHref}
-                >
-                  {canManageProperties && <PlusIcon width={15} height={15} />}
-                  <span>
-                    {canManageProperties
-                      ? role === "landlord"
-                        ? "Add unit"
-                        : "Post property"
-                      : workspace.primaryCtaLabel}
-                  </span>
-                </Link>
-              </>
+              <Link
+                className="header-profile-link"
+                href="/account"
+                aria-label={`Open profile for ${user?.name ?? "TrueStay member"}${role ? `, active role ${roleDisplayName(role)}` : ""}`}
+              >
+                <span className="header-avatar" aria-hidden="true">
+                  {initialsFor(user?.name ?? "", user?.email ?? null)}
+                </span>
+                <span className="header-profile-copy header-desktop-only">
+                  <strong>{user?.name}</strong>
+                  <span>{role ? roleDisplayName(role) : "Complete profile"}</span>
+                </span>
+              </Link>
             ) : (
               authReady && (
-                <>
-                  <Link className="header-signin header-desktop-only" href="/login">
-                    Sign in
-                  </Link>
-                  <Link
-                    className="header-cta header-post-cta header-desktop-only"
-                    href="/list-property"
-                  >
-                    <PlusIcon width={15} height={15} />
-                    <span>Post property</span>
-                  </Link>
-                </>
+                <Link className="header-signin header-desktop-only" href="/login">
+                  Sign in
+                </Link>
               )
             )}
+
+            <button
+              type="button"
+              className="icon-button menu-button"
+              aria-label="Open navigation menu"
+              aria-expanded={open}
+              aria-controls="site-drawer"
+              onClick={() => setOpen(true)}
+            >
+              <MenuIcon width={22} height={22} />
+            </button>
           </div>
         </div>
       </header>
@@ -728,7 +653,51 @@ export function SiteHeader() {
                 <span>Complete your profile</span>
               )}
             </span>
-
+            {role !== "admin" ? (
+              <div className="drawer-role-switcher" ref={roleMenuRef}>
+                <button
+                  type="button"
+                  className="icon-button drawer-role-trigger"
+                  aria-label="Switch active role"
+                  aria-haspopup="menu"
+                  aria-expanded={roleMenuOpen}
+                  onClick={() => {
+                    setRoleMenuOpen((value) => !value);
+                    setRoleMenuError("");
+                  }}
+                >
+                  <span aria-hidden="true">⋮</span>
+                </button>
+                {roleMenuOpen && (
+                  <div className="header-role-menu drawer-role-menu" role="menu" aria-label="Switch active role">
+                    <span className="header-role-menu-title">Switch active role</span>
+                    {SELF_SERVICE_ROLES.map((nextRole) => (
+                      <button
+                        type="button"
+                        role="menuitem"
+                        key={nextRole}
+                        className={`header-role-option ${role === nextRole ? "active" : ""}`}
+                        disabled={switchingRole !== null}
+                        onClick={() => void switchHeaderRole(nextRole)}
+                      >
+                        <span>{roleDisplayName(nextRole)}</span>
+                        {switchingRole === nextRole ? (
+                          <span className="header-role-option-state">Switching…</span>
+                        ) : role === nextRole ? (
+                          <span className="header-role-option-state">Current</span>
+                        ) : null}
+                      </button>
+                    ))}
+                    {roleMenuError && <p className="header-role-menu-error" role="alert">{roleMenuError}</p>}
+                    <Link className="header-role-manage" href="/account/roles" onClick={() => setRoleMenuOpen(false)}>
+                      Manage all roles
+                    </Link>
+                  </div>
+                )}
+              </div>
+            ) : (
+              <span className="drawer-role-protected">Protected</span>
+            )}
           </div>
         ) : (
           <div className="drawer-guest">

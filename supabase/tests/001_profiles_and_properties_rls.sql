@@ -334,7 +334,7 @@ select throws_ok(
   $$,
   '22023',
   null,
-  'agent cannot self-publish a property'
+  'agent cannot self-publish a property without a publication declaration'
 );
 
 -- Admin can publish through the audited RPC.

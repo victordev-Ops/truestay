@@ -5,8 +5,10 @@ import { useRouter } from "next/navigation";
 import { useEffect, useMemo, useState, type FormEvent } from "react";
 import {
   listPublishedProperties,
+  listPublishedPropertyAmenitiesForProperties,
   listPublishedPropertyImages,
   type PublicProperty,
+  type PublicPropertyAmenity,
 } from "@truestay/data-access";
 import { BottomNav } from "@/components/bottom-nav";
 import { HomePropertyCard } from "@/components/home-property-card";
@@ -70,6 +72,9 @@ export default function Home() {
   const router = useRouter();
   const [properties, setProperties] = useState<PublicProperty[]>([]);
   const [propertyImages, setPropertyImages] = useState<Record<string, string>>({});
+  const [propertyAmenities, setPropertyAmenities] = useState<
+    Record<string, PublicPropertyAmenity[]>
+  >({});
   const [feedState, setFeedState] = useState<FeedState>("loading");
   const [mediaError, setMediaError] = useState("");
 
@@ -122,21 +127,27 @@ export default function Home() {
 
         if (rows.length === 0) return;
 
-        try {
-          const images = await listPublishedPropertyImages(
-            client,
-            rows.map((property) => property.id),
-          );
-          if (!active) return;
+        const propertyIds = rows.map((property) => property.id);
+        const [imagesResult, amenitiesResult] = await Promise.allSettled([
+          listPublishedPropertyImages(client, propertyIds),
+          listPublishedPropertyAmenitiesForProperties(client, propertyIds),
+        ]);
+        if (!active) return;
+        if (imagesResult.status === "fulfilled") {
           setPropertyImages(
-            images.reduce<Record<string, string>>((result, image) => {
+            imagesResult.value.reduce<Record<string, string>>((result, image) => {
               if (!result[image.propertyId]) result[image.propertyId] = image.url;
               return result;
             }, {}),
           );
-        } catch (error: unknown) {
-          console.error("Failed to load published property photos", error);
-          if (active) setMediaError("Property photos could not be loaded. Please refresh to try again.");
+        } else {
+          console.error("Failed to load published property photos", imagesResult.reason);
+          setMediaError("Property photos could not be loaded. Please refresh to try again.");
+        }
+        if (amenitiesResult.status === "fulfilled") {
+          setPropertyAmenities(amenitiesResult.value);
+        } else {
+          console.error("Failed to load published property amenities", amenitiesResult.reason);
         }
       })
       .catch((error: unknown) => {
@@ -289,6 +300,26 @@ export default function Home() {
         </div>
       </section>
 
+      <section className="hp-section hp-search-section" aria-label="Search properties">
+        <div className="hp-container">
+          <PropertySearch
+            idPrefix="home"
+            mode={searchMode}
+            onModeChange={selectSearchMode}
+            query={query}
+            onQueryChange={setQuery}
+            propertyType={propertyType}
+            onPropertyTypeChange={setPropertyType}
+            bedrooms={bedrooms}
+            onBedroomsChange={setBedrooms}
+            maxPrice={maxPrice}
+            onMaxPriceChange={setMaxPrice}
+            onSubmit={handleSearchSubmit}
+            onQueryFocus={() => router.push(getPropertiesSearchHref(true), { scroll: false })}
+          />
+        </div>
+      </section>
+
       <section
         className="hp-section hp-discover-section"
         id="available-properties"
@@ -305,21 +336,7 @@ export default function Home() {
             </Link>
           </div>
 
-          <PropertySearch
-            idPrefix="home"
-            mode={searchMode}
-            onModeChange={selectSearchMode}
-            query={query}
-            onQueryChange={setQuery}
-            propertyType={propertyType}
-            onPropertyTypeChange={setPropertyType}
-            bedrooms={bedrooms}
-            onBedroomsChange={setBedrooms}
-            maxPrice={maxPrice}
-            onMaxPriceChange={setMaxPrice}
-            onSubmit={handleSearchSubmit}
-            onQueryFocus={() => router.push(getPropertiesSearchHref(true), { scroll: false })}
-          />
+
 
           <div className="hp-feed-status" role="status" aria-live="polite">
             {feedState === "loading" && <p className="hp-feed-message">Loading properties…</p>}
@@ -351,6 +368,7 @@ export default function Home() {
                 <HomePropertyCard
                   property={property}
                   imageUrl={propertyImages[property.id]}
+                  amenities={propertyAmenities[property.id] ?? []}
                   saved={savedIds.includes(property.id)}
                   onToggleSave={toggleSaved}
                   key={property.id}

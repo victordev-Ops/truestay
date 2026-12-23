@@ -16,6 +16,7 @@ import {
   type ProfileSummary,
   type RepresentativeSummary,
   type RoleVerificationSummary,
+  type TrueStaySupabaseClient,
 } from "@truestay/data-access";
 import {
   roleDisplayName,
@@ -24,7 +25,9 @@ import {
   type VerificationStatus,
 } from "@truestay/types";
 import { getSupabaseBrowserClient } from "@/lib/supabase-browser";
+import { PROFILE_UPDATED_EVENT } from "@/lib/auth";
 import { HomePropertyCard } from "@/components/home-property-card";
+import { IntroVideo } from "@/components/intro-video";
 import {
   describeRecentPropertySearch,
   matchesRecentPropertySearch,
@@ -35,9 +38,9 @@ import {
 } from "@/lib/property-discovery";
 import { SiteFooter } from "@/components/site-footer";
 import { SiteHeader } from "@/components/site-header";
+import { AgentWorkspace } from "@/components/agent-workspace";
 import {
   ArrowRightIcon,
-  BuildingIcon,
   CheckShieldIcon,
   InfoIcon,
   MapPinIcon,
@@ -88,6 +91,8 @@ export function DashboardClient() {
   const [signedOut, setSignedOut] = useState(false);
   const [error, setError] = useState("");
   const [profile, setProfile] = useState<ProfileSummary | null>(null);
+  const [authClient, setAuthClient] = useState<TrueStaySupabaseClient | null>(null);
+  const [authUserId, setAuthUserId] = useState<string | null>(null);
   const [verifications, setVerifications] = useState<RoleVerificationSummary[]>([]);
   const [properties, setProperties] = useState<ManagedPropertyItem[]>([]);
   const [ownershipParties, setOwnershipParties] = useState<OwnershipPartySummary[]>([]);
@@ -127,8 +132,13 @@ export function DashboardClient() {
       if (!authUser) {
         setSignedOut(true);
         setProfile(null);
+        setAuthClient(null);
+        setAuthUserId(null);
         return;
       }
+
+      setAuthClient(client);
+      setAuthUserId(authUser.id);
 
       const [profileRow, verificationRows] = await Promise.all([
         getOrRecoverProfileSummary(client, authUser.id),
@@ -163,6 +173,14 @@ export function DashboardClient() {
 
   useEffect(() => {
     void loadWorkspace();
+  }, [loadWorkspace]);
+
+  useEffect(() => {
+    function handleProfileUpdated() {
+      void loadWorkspace();
+    }
+    window.addEventListener(PROFILE_UPDATED_EVENT, handleProfileUpdated);
+    return () => window.removeEventListener(PROFILE_UPDATED_EVENT, handleProfileUpdated);
   }, [loadWorkspace]);
 
   useEffect(() => {
@@ -320,10 +338,22 @@ export function DashboardClient() {
                 </div>
               </div>
 
-
+              {(activeRole === "landlord" || activeRole === "admin") && (
+                <div className="ws-hero-media">
+                  <IntroVideo
+                    src="/media/property-poster-post-free.webm"
+                    className="ws-hero-video"
+                  />
+                </div>
+              )}
             </div>
           </section>
 
+          {activeRole === "agent" && authUserId && authClient ? (
+            <div className="section-inner ws-main">
+              <AgentWorkspace client={authClient} userId={authUserId} properties={properties} />
+            </div>
+          ) : (
           <div className="section-inner ws-main">
             <section className="ws-section ws-discovery-feed" aria-labelledby="ws-discovery-title">
               <div className="ws-section-head">
@@ -551,7 +581,6 @@ export function DashboardClient() {
                     )}
                   </section>
                 )}
-
               </>
             ) : null}
 
@@ -598,6 +627,7 @@ export function DashboardClient() {
               )}
             </section>
           </div>
+          )}
         </>
       )}
 

@@ -32,6 +32,7 @@ function listingInput(photos: File[]): PublishPropertyListingInput {
     area: "Lekki",
     exactAddress: "12 Example Road",
     amenitySlugs: ["parking"],
+    declarationAccepted: true,
     photos,
     storageEnv: {
       url: "https://project.supabase.co",
@@ -45,6 +46,8 @@ function createMockClient(options: MockOptions = {}) {
   const uploadPaths: string[] = [];
   const removeCalls: string[][] = [];
   const insertedMediaRows: Array<Record<string, unknown>> = [];
+  const insertedFeeRows: Array<Record<string, unknown>> = [];
+  const insertedDeclarations: Array<Record<string, unknown>> = [];
   const uploadUrls: string[] = [];
   let uploadCount = 0;
   const bucket = "property-media";
@@ -117,6 +120,14 @@ function createMockClient(options: MockOptions = {}) {
         events.push(`${table}.insert`);
         if (table === "ownership_parties") result = { data: { id: "party-id" }, error: null };
         if (table === "properties") result = { data: { id: "property-id", slug: "property-slug" }, error: null };
+        if (table === "property_fees") {
+          insertedFeeRows.push(...(value as Array<Record<string, unknown>>));
+          result = { data: null, error: null };
+        }
+        if (table === "property_publication_declarations") {
+          insertedDeclarations.push(value as Record<string, unknown>);
+          result = { data: null, error: null };
+        }
         if (table === "property_media") {
           insertedMediaRows.push(...(value as Array<Record<string, unknown>>));
           if (options.failMediaInsert) {
@@ -204,7 +215,16 @@ function createMockClient(options: MockOptions = {}) {
     },
   } as unknown as TrueStaySupabaseClient;
 
-  return { client, events, uploadPaths, removeCalls, insertedMediaRows, uploadUrls };
+  return {
+    client,
+    events,
+    uploadPaths,
+    removeCalls,
+    insertedMediaRows,
+    insertedFeeRows,
+    insertedDeclarations,
+    uploadUrls,
+  };
 }
 
 function image(name: string): File {
@@ -244,9 +264,10 @@ test("publishing uploads every image before saving media paths and publishing", 
 });
 
 
-test("saving a draft without photos creates a private draft and does not publish it", async () => {
+test("saving a draft without photos or a declaration creates a private draft and does not publish it", async () => {
   const input = listingInput([]);
   input.publish = false;
+  input.declarationAccepted = false;
   const mock = createMockClient();
 
   const result = await publishPropertyListing(mock.client, input);
@@ -255,6 +276,103 @@ test("saving a draft without photos creates a private draft and does not publish
   assert.equal(mock.events.includes("properties.update"), false);
   assert.equal(mock.events.includes("property_media.insert"), false);
   assert.equal(mock.events.includes("property-media.upload"), false);
+  assert.equal(mock.insertedDeclarations.length, 0);
+});
+
+test("publishing requires the declaration before any backend writes", async () => {
+  const input = listingInput([image("front.jpg")]);
+  input.declarationAccepted = false;
+  const mock = createMockClient();
+
+  await assert.rejects(
+    publishPropertyListing(mock.client, input),
+    /Confirm the publication declaration before publishing your property/,
+  );
+
+  assert.equal(mock.events.length, 0);
+});
+
+test("publishing persists declarations before status update and validates fee money", async () => {
+  const input = listingInput([image("front.jpg")]);
+  input.additionalFees = [
+    {
+      id: "fee-1",
+      type: "agency",
+      customLabel: "",
+      basis: "fixed",
+      amount: "150000",
+      frequency: "one_time",
+      description: "Agency fee",
+    },
+    {
+      id: "fee-2",
+      type: "agreement_legal",
+      customLabel: "",
+      basis: "percentage",
+      amount: "7.5",
+      frequency: "one_time",
+      description: "Legal fee",
+    },
+  ];
+  const mock = createMockClient();
+
+  await publishPropertyListing(mock.client, input);
+
+  assert.equal(mock.insertedDeclarations.length, 1);
+  assert.equal(mock.insertedDeclarations[0].declaration_version, "2026-12-23-v1");
+  assert.equal(mock.insertedDeclarations[0].user_id, "agent-id");
+  assert.equal(mock.insertedDeclarations[0].property_id, "property-id");
+  assert.ok(
+    mock.events.indexOf("property_publication_declarations.insert") <
+      mock.events.indexOf("properties.update"),
+  );
+  assert.deepEqual(
+    mock.insertedFeeRows.map((row) => ({
+      fee_type: row.fee_type,
+      amount_basis: row.amount_basis,
+      amount_minor: row.amount_minor,
+      percentage_basis_points: row.percentage_basis_points,
+      frequency: row.frequency,
+    })),
+    [
+      {
+        fee_type: "agency",
+        amount_basis: "fixed",
+        amount_minor: 15_000_000,
+        percentage_basis_points: null,
+        frequency: "one_time",
+      },
+      {
+        fee_type: "agreement_legal",
+        amount_basis: "percentage",
+        amount_minor: null,
+        percentage_basis_points: 750,
+        frequency: "one_time",
+      },
+    ],
+  );
+});
+
+test("invalid additional fees are rejected before creating a property", async () => {
+  const input = listingInput([image("front.jpg")]);
+  input.additionalFees = [
+    {
+      id: "fee-1",
+      type: "agency",
+      customLabel: "",
+      basis: "fixed",
+      amount: "0",
+      frequency: "one_time",
+      description: "",
+    },
+  ];
+  const mock = createMockClient();
+
+  await assert.rejects(
+    publishPropertyListing(mock.client, input),
+    /Enter a fixed fee amount/,
+  );
+  assert.equal(mock.events.length, 0);
 });
 
 test("a Storage failure prevents media insertion and publishing without consuming local files", async () => {

@@ -1,397 +1,913 @@
-import { useEffect, useMemo, useState, type FormEvent } from "react";
+import { useCallback, useEffect, useMemo, useState, type FormEvent } from "react";
 import {
-  BOOKING_STATUSES,
-  CLIENT_STAGES,
-  EMPTY_CRM_STATE,
-  addBooking,
-  addClient,
-  formatBookingTime,
-  moveClientStage,
-  parseCrmState,
-  removeBooking,
-  removeClient,
-  updateBookingStatus,
-  type BookingStatus,
-  type ClientStage,
-  type CrmState,
-} from "./agent-crm-model";
+  createAgentClient,
+  createAgentClientInteraction,
+  createInspectionBooking,
+  deleteAgentClient,
+  describeWorkspaceError,
+  listAgentClientInteractions,
+  listAgentClients,
+  listInspectionBookings,
+  updateAgentClient,
+  updateInspectionBookingStatus,
+  type AgentClientInteractionRow,
+  type AgentClientRow,
+  type InspectionBookingItem,
+  type ManagedPropertyItem,
+  type TrueStaySupabaseClient,
+} from "@truestay/data-access";
+import {
+  AGENT_CLIENT_STAGES,
+  CLIENT_INTERACTION_TYPES,
+  inspectionBookingDisplayStatus,
+  type AgentClientStage,
+  type ClientInteractionType,
+  type InspectionBookingDisplayStatus,
+  type InspectionBookingStatus,
+} from "@truestay/types";
+import { CustomSelect } from "./CustomSelect";
+import { CheckShieldIcon, MapPinIcon, PlusIcon, SearchIcon } from "./icons";
 
-type CrmTab = "clients" | "inspections";
+type InspectionFilter = "all" | InspectionBookingDisplayStatus;
 
-type AgentCRMProps = {
-  storageKey: string;
-};
+const STAGE_OPTIONS = AGENT_CLIENT_STAGES.map((stage) => ({
+  value: stage.value,
+  label: stage.label,
+}));
 
-function readStorage(storageKey: string): CrmState {
+const INTERACTION_TYPE_OPTIONS = CLIENT_INTERACTION_TYPES.map((item) => ({
+  value: item.value,
+  label: item.label,
+}));
+
+const INSPECTION_FILTERS: readonly { value: InspectionFilter; label: string }[] = [
+  { value: "all", label: "All" },
+  { value: "upcoming", label: "Upcoming" },
+  { value: "pending", label: "Pending" },
+  { value: "confirmed", label: "Confirmed" },
+  { value: "completed", label: "Completed" },
+  { value: "cancelled", label: "Cancelled" },
+];
+
+function formatDateTime(value: string): string {
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return "Invalid date";
   try {
-    return parseCrmState(window.localStorage.getItem(storageKey));
+    return new Intl.DateTimeFormat("en-NG", {
+      dateStyle: "medium",
+      timeStyle: "short",
+    }).format(date);
   } catch {
-    return EMPTY_CRM_STATE;
+    return date.toISOString();
   }
 }
 
-export function AgentCRM({ storageKey }: AgentCRMProps) {
-  const [state, setState] = useState<CrmState>(() => readStorage(storageKey));
-  const [activeStage, setActiveStage] = useState<ClientStage>("leads");
-  const [activeTab, setActiveTab] = useState<CrmTab>("clients");
-  const [clientFormOpen, setClientFormOpen] = useState(false);
-  const [bookingFormOpen, setBookingFormOpen] = useState(false);
+function statusBadgeClass(displayStatus: InspectionBookingDisplayStatus): string {
+  if (displayStatus === "confirmed" || displayStatus === "completed") return "ws-pill ws-pill-live";
+  if (displayStatus === "cancelled") return "ws-pill ws-pill-warn";
+  return "ws-pill ws-pill-muted";
+}
 
+function displayStatusLabel(displayStatus: InspectionBookingDisplayStatus): string {
+  if (displayStatus === "upcoming") return "Upcoming";
+  if (displayStatus === "pending") return "Pending";
+  if (displayStatus === "confirmed") return "Confirmed";
+  if (displayStatus === "completed") return "Completed";
+  return "Cancelled";
+}
+
+export function AgentCRM({
+  client,
+  userId,
+  properties,
+}: {
+  client: TrueStaySupabaseClient;
+  userId: string;
+  properties: ManagedPropertyItem[];
+}) {
+  const [loading, setLoading] = useState(true);
+  const [crmError, setCrmError] = useState("");
+  const [clients, setClients] = useState<AgentClientRow[]>([]);
+  const [interactions, setInteractions] = useState<AgentClientInteractionRow[]>([]);
+  const [bookings, setBookings] = useState<InspectionBookingItem[]>([]);
+
+  const [clientSearch, setClientSearch] = useState("");
+  const [stageFilter, setStageFilter] = useState<"all" | AgentClientStage>("all");
+  const [clientFormOpen, setClientFormOpen] = useState(false);
+  const [editingClientId, setEditingClientId] = useState<string | null>(null);
   const [clientName, setClientName] = useState("");
   const [clientPhone, setClientPhone] = useState("");
+  const [clientEmail, setClientEmail] = useState("");
+  const [clientStage, setClientStage] = useState<AgentClientStage>("leads");
   const [clientInterest, setClientInterest] = useState("");
+  const [clientNotes, setClientNotes] = useState("");
+  const [savingClient, setSavingClient] = useState(false);
+  const [clientFormError, setClientFormError] = useState("");
+  const [busyClientId, setBusyClientId] = useState<string | null>(null);
+  const [expandedClientId, setExpandedClientId] = useState<string | null>(null);
+  const [interactionType, setInteractionType] = useState<ClientInteractionType>("note");
+  const [interactionSummary, setInteractionSummary] = useState("");
+  const [savingInteraction, setSavingInteraction] = useState(false);
+  const [interactionError, setInteractionError] = useState("");
 
-  const [bookingClient, setBookingClient] = useState("");
-  const [bookingProperty, setBookingProperty] = useState("");
-  const [bookingTime, setBookingTime] = useState("");
+  const [inspectionFilter, setInspectionFilter] = useState<InspectionFilter>("all");
+  const [bookingFormOpen, setBookingFormOpen] = useState(false);
+  const [bookingClientId, setBookingClientId] = useState("");
+  const [bookingPropertyId, setBookingPropertyId] = useState("");
+  const [bookingScheduledAt, setBookingScheduledAt] = useState("");
   const [bookingNotes, setBookingNotes] = useState("");
+  const [savingBooking, setSavingBooking] = useState(false);
+  const [bookingFormError, setBookingFormError] = useState("");
+  const [busyBookingId, setBusyBookingId] = useState<string | null>(null);
+  const [bookingActionError, setBookingActionError] = useState("");
 
-  useEffect(() => {
-    setState(readStorage(storageKey));
-  }, [storageKey]);
-
-  useEffect(() => {
+  const loadCrm = useCallback(async () => {
+    setLoading(true);
+    setCrmError("");
     try {
-      window.localStorage.setItem(storageKey, JSON.stringify(state));
-    } catch {
-      // Local preview only. Storage may be unavailable in private mode.
+      const [clientRows, interactionRows, bookingRows] = await Promise.all([
+        listAgentClients(client, userId),
+        listAgentClientInteractions(client, userId),
+        listInspectionBookings(client, userId),
+      ]);
+      setClients(clientRows);
+      setInteractions(interactionRows);
+      setBookings(bookingRows);
+    } catch (error: unknown) {
+      console.error("Failed to load agent workspace records", error);
+      setCrmError(
+        describeWorkspaceError(error, "We couldn’t load your clients and inspections right now."),
+      );
+    } finally {
+      setLoading(false);
     }
-  }, [state, storageKey]);
+  }, [client, userId]);
 
-  const stageClients = useMemo(
-    () => state.clients.filter((client) => client.stage === activeStage),
-    [activeStage, state.clients],
-  );
+  useEffect(() => {
+    void loadCrm();
+  }, [loadCrm]);
 
-  const stageBookings = useMemo(
-    () =>
-      state.bookings
-        .filter((booking) => booking.stage === activeStage)
-        .sort((a, b) => a.scheduledAt.localeCompare(b.scheduledAt)),
-    [activeStage, state.bookings],
-  );
+  const filteredClients = useMemo(() => {
+    const query = clientSearch.trim().toLowerCase();
+    return clients.filter((item) => {
+      if (stageFilter !== "all" && item.stage !== stageFilter) return false;
+      if (!query) return true;
+      return [item.full_name, item.phone, item.email, item.property_interest, item.notes]
+        .filter(Boolean)
+        .some((value) => value!.toLowerCase().includes(query));
+    });
+  }, [clientSearch, clients, stageFilter]);
 
-  function submitClient(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    if (!clientName.trim()) return;
-    setState((current) =>
-      addClient(current, {
-        name: clientName,
-        phone: clientPhone,
-        propertyInterest: clientInterest,
-        stage: activeStage,
-      }),
-    );
+  const stageCounts = useMemo(() => {
+    const counts: Record<"all" | AgentClientStage, number> = {
+      all: clients.length,
+      leads: 0,
+      potential: 0,
+      active: 0,
+    };
+    for (const item of clients) {
+      if (item.stage === "leads" || item.stage === "potential" || item.stage === "active") {
+        counts[item.stage] += 1;
+      }
+    }
+    return counts;
+  }, [clients]);
+
+  const filteredBookings = useMemo(() => {
+    const now = new Date();
+    return bookings
+      .map((booking) => ({
+        booking,
+        displayStatus: inspectionBookingDisplayStatus(
+          { status: booking.status as InspectionBookingStatus, scheduled_at: booking.scheduled_at },
+          now,
+        ),
+      }))
+      .filter((item) => inspectionFilter === "all" || item.displayStatus === inspectionFilter)
+      .sort((a, b) => a.booking.scheduled_at.localeCompare(b.booking.scheduled_at));
+  }, [bookings, inspectionFilter]);
+
+  const inspectionCounts = useMemo(() => {
+    const now = new Date();
+    const counts: Record<InspectionFilter, number> = {
+      all: bookings.length,
+      upcoming: 0,
+      pending: 0,
+      confirmed: 0,
+      completed: 0,
+      cancelled: 0,
+    };
+    for (const booking of bookings) {
+      const display = inspectionBookingDisplayStatus(
+        { status: booking.status as InspectionBookingStatus, scheduled_at: booking.scheduled_at },
+        now,
+      );
+      counts[display] += 1;
+    }
+    return counts;
+  }, [bookings]);
+
+  function resetClientForm() {
+    setEditingClientId(null);
     setClientName("");
     setClientPhone("");
+    setClientEmail("");
+    setClientStage("leads");
     setClientInterest("");
-    setClientFormOpen(false);
+    setClientNotes("");
+    setClientFormError("");
   }
 
-  function submitBooking(event: FormEvent<HTMLFormElement>) {
+  function openAddClient() {
+    resetClientForm();
+    setClientFormOpen(true);
+  }
+
+  function openEditClient(item: AgentClientRow) {
+    setEditingClientId(item.id);
+    setClientName(item.full_name);
+    setClientPhone(item.phone ?? "");
+    setClientEmail(item.email ?? "");
+    setClientStage(item.stage === "potential" || item.stage === "active" ? item.stage : "leads");
+    setClientInterest(item.property_interest ?? "");
+    setClientNotes(item.notes ?? "");
+    setClientFormError("");
+    setClientFormOpen(true);
+  }
+
+  async function submitClient(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (!bookingClient.trim() || !bookingTime) return;
-    const matchedClient =
-      stageClients.find(
-        (client) =>
-          client.name.toLowerCase() === bookingClient.trim().toLowerCase(),
-      ) ?? null;
-    setState((current) =>
-      addBooking(current, {
-        stage: activeStage,
-        clientId: matchedClient?.id ?? null,
-        clientName: bookingClient,
-        property: bookingProperty,
-        scheduledAt: bookingTime,
+    if (savingClient) return;
+    setSavingClient(true);
+    setClientFormError("");
+    const payload = {
+      full_name: clientName,
+      phone: clientPhone,
+      email: clientEmail,
+      stage: clientStage,
+      property_interest: clientInterest,
+      notes: clientNotes,
+    };
+    try {
+      if (editingClientId) {
+        const updated = await updateAgentClient(client, userId, editingClientId, payload);
+        setClients((current) =>
+          current.map((item) => (item.id === updated.id ? updated : item)),
+        );
+      } else {
+        const created = await createAgentClient(client, userId, payload);
+        setClients((current) => [created, ...current]);
+      }
+      setClientFormOpen(false);
+      resetClientForm();
+    } catch (error: unknown) {
+      setClientFormError(
+        describeWorkspaceError(error, "We couldn’t save this client. Please try again."),
+      );
+    } finally {
+      setSavingClient(false);
+    }
+  }
+
+  async function handleDeleteClient(item: AgentClientRow) {
+    if (busyClientId) return;
+    const confirmed =
+      typeof window === "undefined" ||
+      window.confirm(`Remove ${item.full_name} from your client records?`);
+    if (!confirmed) return;
+    setBusyClientId(item.id);
+    setCrmError("");
+    try {
+      await deleteAgentClient(client, userId, item.id);
+      setClients((current) => current.filter((row) => row.id !== item.id));
+      setInteractions((current) => current.filter((row) => row.client_id !== item.id));
+      if (expandedClientId === item.id) setExpandedClientId(null);
+    } catch (error: unknown) {
+      setCrmError(describeWorkspaceError(error, "We couldn’t remove this client."));
+    } finally {
+      setBusyClientId(null);
+    }
+  }
+
+  function toggleClientInteractions(clientId: string) {
+    setExpandedClientId((current) => (current === clientId ? null : clientId));
+    setInteractionSummary("");
+    setInteractionError("");
+  }
+
+  async function submitInteraction(event: FormEvent<HTMLFormElement>, clientId: string) {
+    event.preventDefault();
+    if (savingInteraction) return;
+    setSavingInteraction(true);
+    setInteractionError("");
+    try {
+      const created = await createAgentClientInteraction(client, userId, clientId, {
+        interaction_type: interactionType,
+        summary: interactionSummary,
+      });
+      setInteractions((current) => [created, ...current]);
+      setInteractionSummary("");
+    } catch (error: unknown) {
+      setInteractionError(
+        describeWorkspaceError(error, "We couldn’t save this interaction. Please try again."),
+      );
+    } finally {
+      setSavingInteraction(false);
+    }
+  }
+
+  const clientOptions = useMemo(
+    () => clients.map((item) => ({ value: item.id, label: item.full_name })),
+    [clients],
+  );
+
+  const propertyOptions = useMemo(
+    () =>
+      properties.map((item) => ({
+        value: item.id,
+        label: `${item.title} · ${item.status.replaceAll("_", " ")}`,
+      })),
+    [properties],
+  );
+
+  const selectedBookingClient = clients.find((item) => item.id === bookingClientId) ?? null;
+  const selectedBookingProperty = properties.find((item) => item.id === bookingPropertyId) ?? null;
+
+  async function submitBooking(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (savingBooking) return;
+    if (!selectedBookingClient) {
+      setBookingFormError("Choose a saved client for the inspection.");
+      return;
+    }
+    if (!selectedBookingProperty) {
+      setBookingFormError("Choose one of your managed properties for the inspection.");
+      return;
+    }
+    if (!bookingScheduledAt) {
+      setBookingFormError("Choose the inspection date and time.");
+      return;
+    }
+    setSavingBooking(true);
+    setBookingFormError("");
+    try {
+      await createInspectionBooking(client, userId, {
+        client_id: selectedBookingClient.id,
+        property_id: selectedBookingProperty.id,
+        client_name: selectedBookingClient.full_name,
+        property_label: selectedBookingProperty.title,
+        scheduled_at: bookingScheduledAt,
         notes: bookingNotes,
-      }),
-    );
-    setBookingClient("");
-    setBookingProperty("");
-    setBookingTime("");
-    setBookingNotes("");
-    setBookingFormOpen(false);
+      });
+      const refreshed = await listInspectionBookings(client, userId);
+      setBookings(refreshed);
+      setBookingFormOpen(false);
+      setBookingClientId("");
+      setBookingPropertyId("");
+      setBookingScheduledAt("");
+      setBookingNotes("");
+    } catch (error: unknown) {
+      setBookingFormError(
+        describeWorkspaceError(error, "We couldn’t book this inspection. Please try again."),
+      );
+    } finally {
+      setSavingBooking(false);
+    }
+  }
+
+  async function handleBookingStatus(booking: InspectionBookingItem, status: InspectionBookingStatus) {
+    if (busyBookingId) return;
+    setBusyBookingId(booking.id);
+    setBookingActionError("");
+    try {
+      const updated = await updateInspectionBookingStatus(client, userId, booking.id, status);
+      setBookings((current) =>
+        current.map((item) =>
+          item.id === updated.id
+            ? { ...item, status: updated.status, notes: updated.notes, updated_at: updated.updated_at }
+            : item,
+        ),
+      );
+    } catch (error: unknown) {
+      setBookingActionError(
+        describeWorkspaceError(error, "We couldn’t update this inspection. Please try again."),
+      );
+    } finally {
+      setBusyBookingId(null);
+    }
   }
 
   return (
-    <section className="mobile-crm" aria-label="Agent client pipeline">
-      <div className="mobile-crm-head">
-        <div>
-          <p className="m-crm-eyebrow">CLIENT PIPELINE</p>
-          <h2>Clients &amp; inspections</h2>
-        </div>
-        <span className="m-crm-preview">Local preview</span>
-      </div>
-
-      <div className="m-crm-stages" role="tablist" aria-label="Client pipeline stages">
-        {CLIENT_STAGES.map((stage) => {
-          const count = state.clients.filter((client) => client.stage === stage.id).length;
-          const selected = activeStage === stage.id;
-          return (
-            <button
-              key={stage.id}
-              type="button"
-              role="tab"
-              aria-selected={selected}
-              className={`m-crm-stage ${selected ? "selected" : ""}`}
-              onClick={() => setActiveStage(stage.id)}
-            >
-              <span>{stage.label}</span>
-              <strong>{count}</strong>
-            </button>
-          );
-        })}
-      </div>
-
-      <div className="m-crm-panel">
-        <div className="m-crm-tabs" role="tablist" aria-label="Stage tools">
-          <button
-            type="button"
-            role="tab"
-            aria-selected={activeTab === "clients"}
-            className={activeTab === "clients" ? "selected" : ""}
-            onClick={() => setActiveTab("clients")}
-          >
-            Clients
-          </button>
-          <button
-            type="button"
-            role="tab"
-            aria-selected={activeTab === "inspections"}
-            className={activeTab === "inspections" ? "selected" : ""}
-            onClick={() => setActiveTab("inspections")}
-          >
-            Inspection bookings
-            {stageBookings.length > 0 && <span>{stageBookings.length}</span>}
+    <>
+      <section className="ws-section" id="agent-clients" aria-labelledby="agent-clients-title">
+        <div className="ws-section-head">
+          <div>
+            <p className="eyebrow">CLIENT MANAGEMENT</p>
+            <h2 id="agent-clients-title">Clients</h2>
+            <p>Search, update and record interactions for the clients saved to your account.</p>
+          </div>
+          <button type="button" className="btn btn-primary btn-sm" onClick={openAddClient}>
+            <PlusIcon width={15} height={15} />
+            Add client
           </button>
         </div>
 
-        {activeTab === "clients" ? (
-          <div className="m-crm-body">
-            {stageClients.length === 0 ? (
-              <p className="m-crm-empty">No clients in this stage yet.</p>
-            ) : (
-              <ul className="m-crm-list">
-                {stageClients.map((client) => (
-                  <li className="m-crm-card" key={client.id}>
-                    <div className="m-crm-card-top">
-                      <div>
-                        <strong>{client.name}</strong>
-                        {client.propertyInterest && <span>{client.propertyInterest}</span>}
-                        {client.phone && <a href={`tel:${client.phone}`}>{client.phone}</a>}
-                      </div>
-                      <button
-                        type="button"
-                        className="m-crm-remove"
-                        onClick={() => setState((current) => removeClient(current, client.id))}
-                        aria-label={`Remove ${client.name}`}
-                      >
-                        Remove
-                      </button>
-                    </div>
-                    <label className="m-crm-stage-select">
-                      <span>Stage</span>
-                      <select
-                        value={client.stage}
-                        onChange={(event) =>
-                          setState((current) =>
-                            moveClientStage(
-                              current,
-                              client.id,
-                              event.target.value as ClientStage,
-                            ),
-                          )
-                        }
-                      >
-                        {CLIENT_STAGES.map((stage) => (
-                          <option key={stage.id} value={stage.id}>
-                            {stage.label}
-                          </option>
-                        ))}
-                      </select>
-                    </label>
-                  </li>
-                ))}
-              </ul>
-            )}
+        {crmError && (
+          <p className="ws-banner ws-banner-error" role="alert">
+            {crmError}
+          </p>
+        )}
 
-            {clientFormOpen ? (
-              <form className="m-crm-form" onSubmit={submitClient}>
-                <label>
-                  Client name
-                  <input
-                    value={clientName}
-                    onChange={(event) => setClientName(event.target.value)}
-                    required
-                  />
-                </label>
-                <label>
-                  Phone (optional)
-                  <input
-                    type="tel"
-                    inputMode="tel"
-                    value={clientPhone}
-                    onChange={(event) => setClientPhone(event.target.value)}
-                  />
-                </label>
-                <label>
-                  Property interest (optional)
-                  <input
-                    value={clientInterest}
-                    onChange={(event) => setClientInterest(event.target.value)}
-                    placeholder="e.g. 2-bedroom in Lekki"
-                  />
-                </label>
-                <div className="m-crm-form-actions">
-                  <button
-                    type="button"
-                    className="m-crm-btn-secondary"
-                    onClick={() => setClientFormOpen(false)}
-                  >
-                    Cancel
-                  </button>
-                  <button type="submit" className="m-crm-btn-primary">
-                    Add client
-                  </button>
-                </div>
-              </form>
-            ) : (
+        <div className="agent-crm-toolbar">
+          <label className="agent-search">
+            <SearchIcon width={16} height={16} />
+            <span className="sr-only">Search clients</span>
+            <input
+              type="search"
+              value={clientSearch}
+              onChange={(event) => setClientSearch(event.target.value)}
+              placeholder="Search name, phone, email or interest"
+            />
+          </label>
+          <CustomSelect
+            value={stageFilter}
+            options={[{ value: "all", label: `All stages (${stageCounts.all})` }, ...STAGE_OPTIONS]}
+            onChange={(value) => setStageFilter(value as "all" | AgentClientStage)}
+            ariaLabel="Filter clients by stage"
+            className="agent-stage-select"
+          />
+        </div>
+
+        {clientFormOpen && (
+          <form className="agent-form-card" onSubmit={submitClient}>
+            <div className="agent-form-head">
+              <h3>{editingClientId ? "Edit client" : "Add client"}</h3>
               <button
                 type="button"
-                className="m-crm-add"
-                onClick={() => setClientFormOpen(true)}
+                className="ws-cap-link"
+                onClick={() => {
+                  setClientFormOpen(false);
+                  resetClientForm();
+                }}
               >
-                + Add client
+                Cancel
               </button>
+            </div>
+            {clientFormError && (
+              <p className="ws-banner ws-banner-error" role="alert">
+                {clientFormError}
+              </p>
             )}
+            <div className="agent-form-grid">
+              <label>
+                <span>Full name</span>
+                <input
+                  value={clientName}
+                  onChange={(event) => setClientName(event.target.value)}
+                  required
+                  maxLength={160}
+                />
+              </label>
+              <label>
+                <span>Stage</span>
+                <CustomSelect
+                  value={clientStage}
+                  options={STAGE_OPTIONS}
+                  onChange={(value) => setClientStage(value as AgentClientStage)}
+                  ariaLabel="Client stage"
+                />
+              </label>
+              <label>
+                <span>Phone</span>
+                <input
+                  type="tel"
+                  inputMode="tel"
+                  value={clientPhone}
+                  onChange={(event) => setClientPhone(event.target.value)}
+                  maxLength={40}
+                />
+              </label>
+              <label>
+                <span>Email</span>
+                <input
+                  type="email"
+                  value={clientEmail}
+                  onChange={(event) => setClientEmail(event.target.value)}
+                  maxLength={254}
+                />
+              </label>
+              <label className="agent-form-wide">
+                <span>Property interest</span>
+                <input
+                  value={clientInterest}
+                  onChange={(event) => setClientInterest(event.target.value)}
+                  maxLength={240}
+                  placeholder="e.g. 2-bedroom in Lekki"
+                />
+              </label>
+              <label className="agent-form-wide">
+                <span>Notes</span>
+                <textarea
+                  value={clientNotes}
+                  onChange={(event) => setClientNotes(event.target.value)}
+                  maxLength={1000}
+                  rows={3}
+                />
+              </label>
+            </div>
+            <button type="submit" className="btn btn-primary btn-sm" disabled={savingClient}>
+              {savingClient
+                ? editingClientId
+                  ? "Saving changes…"
+                  : "Adding client…"
+                : editingClientId
+                  ? "Save changes"
+                  : "Add client"}
+            </button>
+          </form>
+        )}
+
+        {loading ? (
+          <p className="ws-discovery-empty" role="status">
+            Loading clients…
+          </p>
+        ) : filteredClients.length > 0 ? (
+          <div className="agent-client-list">
+            {filteredClients.map((item) => {
+              const busy = busyClientId === item.id;
+              const expanded = expandedClientId === item.id;
+              const clientInteractions = interactions.filter(
+                (interaction) => interaction.client_id === item.id,
+              );
+              const stageLabel =
+                AGENT_CLIENT_STAGES.find((stage) => stage.value === item.stage)?.label ??
+                item.stage;
+              return (
+                <article className="agent-client-card" key={item.id}>
+                  <div className="agent-client-head">
+                    <div>
+                      <h3>{item.full_name}</h3>
+                      <span className="ws-pill ws-pill-muted">{stageLabel}</span>
+                    </div>
+                    <div className="agent-card-actions">
+                      <button
+                        type="button"
+                        className="btn btn-secondary btn-sm"
+                        onClick={() => openEditClient(item)}
+                      >
+                        Edit
+                      </button>
+                      <button
+                        type="button"
+                        className="btn btn-secondary btn-sm"
+                        onClick={() => toggleClientInteractions(item.id)}
+                        aria-expanded={expanded}
+                      >
+                        {expanded ? "Hide activity" : "Activity"}
+                      </button>
+                      <button
+                        type="button"
+                        className="btn btn-secondary btn-sm"
+                        disabled={busy || busyClientId !== null}
+                        onClick={() => void handleDeleteClient(item)}
+                      >
+                        {busy ? "Removing…" : "Remove"}
+                      </button>
+                    </div>
+                  </div>
+                  <dl className="agent-client-facts">
+                    {item.phone && (
+                      <div>
+                        <dt>Phone</dt>
+                        <dd>
+                          <a href={`tel:${item.phone}`}>{item.phone}</a>
+                        </dd>
+                      </div>
+                    )}
+                    {item.email && (
+                      <div>
+                        <dt>Email</dt>
+                        <dd>
+                          <a href={`mailto:${item.email}`}>{item.email}</a>
+                        </dd>
+                      </div>
+                    )}
+                    {item.property_interest && (
+                      <div>
+                        <dt>Interest</dt>
+                        <dd>{item.property_interest}</dd>
+                      </div>
+                    )}
+                    <div>
+                      <dt>Updated</dt>
+                      <dd>{formatDateTime(item.updated_at)}</dd>
+                    </div>
+                  </dl>
+                  {item.notes && <p className="agent-client-notes">{item.notes}</p>}
+
+                  {expanded && (
+                    <div className="agent-interactions">
+                      <h4>Recent interactions</h4>
+                      {clientInteractions.length > 0 ? (
+                        <ul className="agent-interaction-list">
+                          {clientInteractions.map((interaction) => (
+                            <li key={interaction.id}>
+                              <span className="ws-pill ws-pill-muted">
+                                {CLIENT_INTERACTION_TYPES.find(
+                                  (type) => type.value === interaction.interaction_type,
+                                )?.label ?? interaction.interaction_type}
+                              </span>
+                              <p>{interaction.summary}</p>
+                              <time dateTime={interaction.occurred_at}>
+                                {formatDateTime(interaction.occurred_at)}
+                              </time>
+                            </li>
+                          ))}
+                        </ul>
+                      ) : (
+                        <p className="ws-discovery-empty">No interactions recorded yet.</p>
+                      )}
+                      <form
+                        className="agent-interaction-form"
+                        onSubmit={(event) => void submitInteraction(event, item.id)}
+                      >
+                        <label>
+                          <span>Type</span>
+                          <CustomSelect
+                            value={interactionType}
+                            options={INTERACTION_TYPE_OPTIONS}
+                            onChange={(value) =>
+                              setInteractionType(value as ClientInteractionType)
+                            }
+                            ariaLabel="Interaction type"
+                          />
+                        </label>
+                        <label className="agent-form-wide">
+                          <span>Summary</span>
+                          <input
+                            value={interactionSummary}
+                            onChange={(event) => setInteractionSummary(event.target.value)}
+                            maxLength={1000}
+                            required
+                            placeholder="e.g. Called about 2-bedroom in Lekki"
+                          />
+                        </label>
+                        {interactionError && (
+                          <p className="ws-banner ws-banner-error" role="alert">
+                            {interactionError}
+                          </p>
+                        )}
+                        <button
+                          type="submit"
+                          className="btn btn-primary btn-sm"
+                          disabled={savingInteraction}
+                        >
+                          {savingInteraction ? "Saving interaction…" : "Log interaction"}
+                        </button>
+                      </form>
+                    </div>
+                  )}
+                </article>
+              );
+            })}
           </div>
         ) : (
-          <div className="m-crm-body">
-            {stageBookings.length === 0 ? (
-              <p className="m-crm-empty">No inspection bookings in this stage yet.</p>
-            ) : (
-              <ul className="m-crm-list">
-                {stageBookings.map((booking) => (
-                  <li className="m-crm-card" key={booking.id}>
-                    <div className="m-crm-card-top">
-                      <div>
-                        <strong>{booking.clientName}</strong>
-                        <span>{booking.property || "Property not set"}</span>
-                        <span>{formatBookingTime(booking.scheduledAt)}</span>
-                        {booking.notes && <span>{booking.notes}</span>}
-                      </div>
-                      <span className={`m-crm-status ${booking.status}`}>
-                        {BOOKING_STATUSES.find((item) => item.id === booking.status)?.label}
-                      </span>
-                    </div>
-                    <div className="m-crm-booking-actions">
-                      <label className="m-crm-stage-select">
-                        <span>Status</span>
-                        <select
-                          value={booking.status}
-                          onChange={(event) =>
-                            setState((current) =>
-                              updateBookingStatus(
-                                current,
-                                booking.id,
-                                event.target.value as BookingStatus,
-                              ),
-                            )
-                          }
-                        >
-                          {BOOKING_STATUSES.map((status) => (
-                            <option key={status.id} value={status.id}>
-                              {status.label}
-                            </option>
-                          ))}
-                        </select>
-                      </label>
-                      <button
-                        type="button"
-                        className="m-crm-remove"
-                        aria-label={`Remove inspection for ${booking.clientName}`}
-                        onClick={() =>
-                          setState((current) => removeBooking(current, booking.id))
-                        }
-                      >
-                        Remove
-                      </button>
-                    </div>
-                  </li>
-                ))}
-              </ul>
-            )}
-
-            {bookingFormOpen ? (
-              <form className="m-crm-form" onSubmit={submitBooking}>
-                <label>
-                  Client
-                  <input
-                    value={bookingClient}
-                    onChange={(event) => setBookingClient(event.target.value)}
-                    list="m-crm-client-names"
-                    required
-                  />
-                </label>
-                <datalist id="m-crm-client-names">
-                  {stageClients.map((client) => (
-                    <option key={client.id} value={client.name} />
-                  ))}
-                </datalist>
-                <label>
-                  Property
-                  <input
-                    value={bookingProperty}
-                    onChange={(event) => setBookingProperty(event.target.value)}
-                    placeholder="Property or listing"
-                  />
-                </label>
-                <label>
-                  Date &amp; time
-                  <input
-                    type="datetime-local"
-                    value={bookingTime}
-                    onChange={(event) => setBookingTime(event.target.value)}
-                    required
-                  />
-                </label>
-                <label>
-                  Notes (optional)
-                  <input
-                    value={bookingNotes}
-                    onChange={(event) => setBookingNotes(event.target.value)}
-                  />
-                </label>
-                <div className="m-crm-form-actions">
-                  <button
-                    type="button"
-                    className="m-crm-btn-secondary"
-                    onClick={() => setBookingFormOpen(false)}
-                  >
-                    Cancel
-                  </button>
-                  <button type="submit" className="m-crm-btn-primary">
-                    Book inspection
-                  </button>
-                </div>
-              </form>
-            ) : (
-              <button
-                type="button"
-                className="m-crm-add"
-                onClick={() => setBookingFormOpen(true)}
-              >
-                + Book inspection
-              </button>
-            )}
-
-            <p className="m-crm-note">
-              Local preview on this device. Fees, QR check-in and syncing will connect when
-              the inspection module is approved.
+          <div className="sd-empty">
+            <strong>{clients.length === 0 ? "No clients yet" : "No clients match this search"}</strong>
+            <p>
+              {clients.length === 0
+                ? "Add a client to track their interests, stage and interactions."
+                : "Try a different name, stage or keyword."}
             </p>
           </div>
         )}
-      </div>
-    </section>
+      </section>
+
+      <section
+        className="ws-section"
+        id="agent-inspections"
+        aria-labelledby="agent-inspections-title"
+      >
+        <div className="ws-section-head">
+          <div>
+            <p className="eyebrow">INSPECTION BOOKINGS</p>
+            <h2 id="agent-inspections-title">Inspections</h2>
+            <p>Track upcoming, confirmed, completed and cancelled property inspections.</p>
+          </div>
+          <button
+            type="button"
+            className="btn btn-primary btn-sm"
+            onClick={() => {
+              setBookingFormOpen((current) => !current);
+              setBookingFormError("");
+            }}
+            aria-expanded={bookingFormOpen}
+          >
+            <PlusIcon width={15} height={15} />
+            Book inspection
+          </button>
+        </div>
+
+        {bookingActionError && (
+          <p className="ws-banner ws-banner-error" role="alert">
+            {bookingActionError}
+          </p>
+        )}
+
+        {bookingFormOpen && (
+          <form className="agent-form-card" onSubmit={submitBooking}>
+            <div className="agent-form-head">
+              <h3>New inspection booking</h3>
+              <button
+                type="button"
+                className="ws-cap-link"
+                onClick={() => setBookingFormOpen(false)}
+              >
+                Cancel
+              </button>
+            </div>
+            {bookingFormError && (
+              <p className="ws-banner ws-banner-error" role="alert">
+                {bookingFormError}
+              </p>
+            )}
+            {clients.length === 0 ? (
+              <p className="ws-note-card">Add a client before booking an inspection.</p>
+            ) : properties.length === 0 ? (
+              <p className="ws-note-card">
+                Create or manage a listing before booking an inspection.
+              </p>
+            ) : (
+              <div className="agent-form-grid">
+                <label>
+                  <span>Client</span>
+                  <CustomSelect
+                    value={bookingClientId}
+                    options={clientOptions}
+                    onChange={setBookingClientId}
+                    placeholder="Choose a client"
+                    ariaLabel="Inspection client"
+                  />
+                </label>
+                <label>
+                  <span>Property</span>
+                  <CustomSelect
+                    value={bookingPropertyId}
+                    options={propertyOptions}
+                    onChange={setBookingPropertyId}
+                    placeholder="Choose a property"
+                    ariaLabel="Inspection property"
+                  />
+                </label>
+                <label>
+                  <span>Date &amp; time</span>
+                  <input
+                    type="datetime-local"
+                    value={bookingScheduledAt}
+                    onChange={(event) => setBookingScheduledAt(event.target.value)}
+                    required
+                  />
+                </label>
+                <label className="agent-form-wide">
+                  <span>Notes</span>
+                  <textarea
+                    value={bookingNotes}
+                    onChange={(event) => setBookingNotes(event.target.value)}
+                    maxLength={1000}
+                    rows={2}
+                  />
+                </label>
+              </div>
+            )}
+            {clients.length > 0 && properties.length > 0 && (
+              <button type="submit" className="btn btn-primary btn-sm" disabled={savingBooking}>
+                {savingBooking ? "Booking inspection…" : "Book inspection"}
+              </button>
+            )}
+          </form>
+        )}
+
+        <div className="sd-tabs" role="tablist" aria-label="Inspection status filter">
+          {INSPECTION_FILTERS.map((filter) => (
+            <button
+              key={filter.value}
+              type="button"
+              role="tab"
+              aria-selected={inspectionFilter === filter.value}
+              className="sd-tab"
+              onClick={() => setInspectionFilter(filter.value)}
+            >
+              {filter.label}
+              <span className="sd-tab-count">{inspectionCounts[filter.value]}</span>
+            </button>
+          ))}
+        </div>
+
+        {loading ? (
+          <p className="ws-discovery-empty" role="status">
+            Loading inspections…
+          </p>
+        ) : filteredBookings.length > 0 ? (
+          <div className="agent-booking-list">
+            {filteredBookings.map(({ booking, displayStatus }) => {
+              const busy = busyBookingId === booking.id;
+              const statusValue = booking.status as InspectionBookingStatus;
+              const clientName = booking.client?.full_name ?? booking.client_name;
+              const propertyTitle =
+                booking.property?.title ?? booking.property_label ?? "Property not set";
+              const propertyLocation = booking.property
+                ? [booking.property.area, booking.property.city, booking.property.state]
+                    .filter(Boolean)
+                    .join(", ")
+                : "";
+              return (
+                <article className="agent-booking-card" key={booking.id}>
+                  <div className="agent-booking-head">
+                    <div>
+                      <h3>{clientName}</h3>
+                      <p className="ws-prop-loc">
+                        <MapPinIcon width={13} height={13} />
+                        {propertyTitle}
+                        {propertyLocation ? ` · ${propertyLocation}` : ""}
+                      </p>
+                      <p className="ws-prop-meta">
+                        {formatDateTime(booking.scheduled_at)}
+                        {booking.client?.phone ? ` · ${booking.client.phone}` : ""}
+                      </p>
+                    </div>
+                    <span className={statusBadgeClass(displayStatus)}>
+                      {displayStatusLabel(displayStatus)}
+                    </span>
+                  </div>
+                  {booking.notes && <p className="agent-client-notes">{booking.notes}</p>}
+                  <div className="agent-card-actions">
+                    {statusValue === "pending" && (
+                      <>
+                        <button
+                          type="button"
+                          className="btn btn-primary btn-sm"
+                          disabled={busy || busyBookingId !== null}
+                          onClick={() => void handleBookingStatus(booking, "confirmed")}
+                        >
+                          <CheckShieldIcon width={14} height={14} />
+                          {busy ? "Confirming…" : "Confirm inspection"}
+                        </button>
+                        <button
+                          type="button"
+                          className="btn btn-secondary btn-sm"
+                          disabled={busy || busyBookingId !== null}
+                          onClick={() => void handleBookingStatus(booking, "cancelled")}
+                        >
+                          Cancel
+                        </button>
+                      </>
+                    )}
+                    {statusValue === "confirmed" && (
+                      <>
+                        <button
+                          type="button"
+                          className="btn btn-secondary btn-sm"
+                          disabled={busy || busyBookingId !== null}
+                          onClick={() => void handleBookingStatus(booking, "completed")}
+                        >
+                          {busy ? "Updating…" : "Mark completed"}
+                        </button>
+                        <button
+                          type="button"
+                          className="btn btn-secondary btn-sm"
+                          disabled={busy || busyBookingId !== null}
+                          onClick={() => void handleBookingStatus(booking, "cancelled")}
+                        >
+                          Cancel
+                        </button>
+                      </>
+                    )}
+                  </div>
+                </article>
+              );
+            })}
+          </div>
+        ) : (
+          <div className="sd-empty">
+            <strong>
+              {bookings.length === 0
+                ? "No inspection bookings yet"
+                : "No inspections match this filter"}
+            </strong>
+            <p>Book an inspection with one of your saved clients and managed properties.</p>
+          </div>
+        )}
+
+        {bookings.some(
+          (booking) =>
+            booking.status === "pending" &&
+            new Date(booking.scheduled_at).getTime() < Date.now(),
+        ) && (
+          <p className="ws-note-card">
+            Past pending bookings need your review. Confirm or cancel them from the list.
+          </p>
+        )}
+      </section>
+    </>
   );
 }

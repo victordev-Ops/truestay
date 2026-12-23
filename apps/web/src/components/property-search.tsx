@@ -2,6 +2,7 @@
 
 import { useState, type FormEvent } from "react";
 import { ChevronDownIcon, FilterIcon, MapPinIcon, SearchIcon } from "@/components/icons";
+import { CustomSelect } from "@/components/custom-select";
 import {
   BEDROOM_OPTIONS,
   BUDGET_OPTIONS,
@@ -123,51 +124,54 @@ export function PropertySearch({
       >
         <div className="hp-search-select">
           <label htmlFor={`${idPrefix}-property-type`}>Property type</label>
-          <select
+          <CustomSelect
             id={`${idPrefix}-property-type`}
+            ariaLabel="Property type"
             value={mode === "commercial" ? "commercial" : propertyType}
-            onChange={(event) => onPropertyTypeChange(event.target.value)}
+            onChange={onPropertyTypeChange}
             disabled={mode === "commercial"}
-          >
-            <option value="all">Any type</option>
-            {PROPERTY_TYPE_OPTIONS.map((option) => (
-              <option value={option.value} key={option.value}>
-                {option.label}
-              </option>
-            ))}
-          </select>
+            options={[
+              { value: "all", label: "Any type" },
+              ...PROPERTY_TYPE_OPTIONS.map((option) => ({
+                value: option.value,
+                label: option.label,
+              })),
+            ]}
+          />
         </div>
 
         <div className="hp-search-select">
           <label htmlFor={`${idPrefix}-bedrooms`}>Bedrooms</label>
-          <select
+          <CustomSelect
             id={`${idPrefix}-bedrooms`}
+            ariaLabel="Bedrooms"
             value={bedrooms}
-            onChange={(event) => onBedroomsChange(event.target.value)}
-          >
-            <option value="all">Any beds</option>
-            {BEDROOM_OPTIONS.map((option) => (
-              <option value={option.value} key={option.value}>
-                {option.label}
-              </option>
-            ))}
-          </select>
+            onChange={onBedroomsChange}
+            options={[
+              { value: "all", label: "Any beds" },
+              ...BEDROOM_OPTIONS.map((option) => ({
+                value: option.value,
+                label: option.label,
+              })),
+            ]}
+          />
         </div>
 
         <div className="hp-search-select">
           <label htmlFor={`${idPrefix}-budget`}>Maximum budget</label>
-          <select
+          <CustomSelect
             id={`${idPrefix}-budget`}
+            ariaLabel="Maximum budget"
             value={maxPrice}
-            onChange={(event) => onMaxPriceChange(event.target.value)}
-          >
-            <option value="">Any budget</option>
-            {BUDGET_OPTIONS.map((option) => (
-              <option value={option.value} key={option.value}>
-                {option.label}
-              </option>
-            ))}
-          </select>
+            onChange={onMaxPriceChange}
+            options={[
+              { value: "", label: "Any budget" },
+              ...BUDGET_OPTIONS.map((option) => ({
+                value: option.value,
+                label: option.label,
+              })),
+            ]}
+          />
         </div>
 
         {onClear && hasActiveFilters && (

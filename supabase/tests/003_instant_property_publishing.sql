@@ -21,7 +21,7 @@ begin
 end;
 $$;
 
-select plan(12);
+select plan(14);
 
 insert into auth.users (
   id, aud, role, email, encrypted_password, email_confirmed_at,
@@ -203,11 +203,32 @@ select throws_ok(
   'an agent cannot bypass the publication transition with a direct insert'
 );
 
+select throws_ok(
+  $$ update public.properties
+     set status = 'published'
+     where id = 'bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb' $$,
+  '22023',
+  null,
+  'an agent cannot publish without recording the publication declaration'
+);
+
+select lives_ok(
+  $$ insert into public.property_publication_declarations (
+       property_id, user_id, declaration_version, declaration_text
+     ) values (
+       'bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb',
+       '22222222-2222-2222-2222-222222222222',
+       '2026-12-23-v1',
+       'By publishing this listing, I confirm that all property details, photos and additional fees are accurate and complete; that I own the property or have the legal authority of the owner to advertise it; and that I have the authority to submit this listing on behalf of the owner where I am acting as an agent or representative. I understand that TrueStay may remove listings that are inaccurate or unauthorized, and that publishing does not verify my identity or property authorization.'
+     ) $$,
+  'an agent can record the publication declaration for their own draft'
+);
+
 select lives_ok(
   $$ update public.properties
      set status = 'published'
      where id = 'bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb' $$,
-  'an agent can publish their own draft immediately'
+  'an agent can publish their own draft immediately after declaring'
 );
 
 select is(

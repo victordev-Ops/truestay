@@ -34,7 +34,7 @@ import {
 } from "./icons";
 import { HomePropertyCard } from "./PropertyCards";
 import { useDiscoveryFeed, type NavigationHandler } from "./discovery-feed";
-import { AgentCRM } from "./AgentCRM";
+import { AgentWorkspace } from "./AgentWorkspace";
 
 type PropertyTab = "all" | "published" | "draft" | "inactive";
 
@@ -341,6 +341,17 @@ export function DashboardView({
         </div>
       </section>
 
+      {activeRole === "agent" && authUserId && client ? (
+        <div className="section-inner ws-main">
+          <AgentWorkspace
+            client={client}
+            userId={authUserId}
+            properties={properties}
+            onNavigate={onNavigate}
+          />
+        </div>
+      ) : (
+        <>
       <div className="section-inner ws-main">
         <section className="ws-section ws-discovery-feed" aria-labelledby="ws-discovery-title">
           <div className="ws-section-head">
@@ -672,22 +683,9 @@ export function DashboardView({
           )}
         </section>
 
-        {activeRole === "agent" && authUserId && (
-          <section className="ws-section">
-            <div className="ws-section-head">
-              <div>
-                <p className="eyebrow">LOCAL DEVICE PREVIEW</p>
-                <h2>Leads &amp; inspections</h2>
-                <p>
-                  A local preview of agent client tracking and inspection bookings. This data stays
-                  on this device until the approved backend modules are connected.
-                </p>
-              </div>
-            </div>
-            <AgentCRM key={authUserId} storageKey={`truestay.mobile.agent-crm.v1.${authUserId}`} />
-          </section>
-        )}
       </div>
+        </>
+      )}
     </>
   );
 }

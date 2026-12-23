@@ -41,7 +41,7 @@ export function HomeView({
   client: TrueStaySupabaseClient | null;
   onNavigate: NavigationHandler;
 }) {
-  const { properties, propertyImages, feedState, mediaError, reload } = useDiscoveryFeed(
+  const { properties, propertyImages, propertyAmenities, feedState, mediaError, reload } = useDiscoveryFeed(
     client,
     24,
     "Property photos could not be loaded. Please refresh to try again.",
@@ -185,6 +185,28 @@ export function HomeView({
         </div>
       </section>
 
+      <section className="hp-section hp-search-section" aria-label="Search properties">
+        <div className="hp-container">
+          <PropertySearch
+            idPrefix="home"
+            mode={searchMode}
+            onModeChange={selectSearchMode}
+            query={query}
+            onQueryChange={setQuery}
+            propertyType={propertyType}
+            onPropertyTypeChange={setPropertyType}
+            bedrooms={bedrooms}
+            onBedroomsChange={setBedrooms}
+            maxPrice={maxPrice}
+            onMaxPriceChange={setMaxPrice}
+            onSubmit={handleSearchSubmit}
+            onQueryFocus={() =>
+              onNavigate({ view: "properties", params: searchParams(true) })
+            }
+          />
+        </div>
+      </section>
+
       <section
         className="hp-section hp-discover-section"
         id="available-properties"
@@ -208,23 +230,7 @@ export function HomeView({
             </a>
           </div>
 
-          <PropertySearch
-            idPrefix="home"
-            mode={searchMode}
-            onModeChange={selectSearchMode}
-            query={query}
-            onQueryChange={setQuery}
-            propertyType={propertyType}
-            onPropertyTypeChange={setPropertyType}
-            bedrooms={bedrooms}
-            onBedroomsChange={setBedrooms}
-            maxPrice={maxPrice}
-            onMaxPriceChange={setMaxPrice}
-            onSubmit={handleSearchSubmit}
-            onQueryFocus={() =>
-              onNavigate({ view: "properties", params: searchParams(true) })
-            }
-          />
+
 
           <div className="hp-feed-status" role="status" aria-live="polite">
             {feedState === "loading" && <p className="hp-feed-message">Loading properties…</p>}
@@ -266,6 +272,7 @@ export function HomeView({
                 <HomePropertyCard
                   property={property}
                   imageUrl={propertyImages[property.id]}
+                  amenities={propertyAmenities[property.id] ?? []}
                   saved={savedIds.includes(property.id)}
                   onToggleSave={toggleSaved}
                   onNavigate={onNavigate}

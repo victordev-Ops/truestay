@@ -9,11 +9,19 @@ import {
   type SupabaseClient,
 } from "@supabase/supabase-js";
 import {
+  LISTING_DECLARATION_TEXT,
+  LISTING_DECLARATION_VERSION,
+  additionalFeeValidationError,
   isSelfServiceRole,
   hasPublicContactDetails,
+  percentageToBasisPoints,
   roleCanManageProperties,
   validateUsername,
+  type AdditionalFeeDraft,
+  type AgentClientStage,
+  type ClientInteractionType,
   type Database,
+  type InspectionBookingStatus,
   type SelfServiceRole,
   type UserRole,
   type VerificationStatus,
@@ -158,6 +166,10 @@ export interface PublishPropertyListingInput {
   latitude?: number | null;
   longitude?: number | null;
   amenitySlugs: string[];
+  /** Additional property fees (agency, legal, caution, service charge, etc.). */
+  additionalFees?: AdditionalFeeDraft[];
+  /** Must be explicitly true before a listing can be published. */
+  declarationAccepted?: boolean;
   photos: File[];
   /** Keep the saved property private as a draft when false. Defaults to true. */
   publish?: boolean;
@@ -546,6 +558,27 @@ export async function listPublishedPropertyAmenities(
   return data ?? [];
 }
 
+export async function listPublishedPropertyAmenitiesForProperties(
+  client: TrueStaySupabaseClient,
+  propertyIds: string[],
+): Promise<Record<string, PublicPropertyAmenity[]>> {
+  if (propertyIds.length === 0) return {};
+  const { data, error } = await client
+    .from("public_property_amenities")
+    .select("*")
+    .in("property_id", propertyIds)
+    .order("category", { ascending: true })
+    .order("name", { ascending: true });
+  if (error) throw error;
+  return (data ?? []).reduce<Record<string, PublicPropertyAmenity[]>>((result, amenity) => {
+    if (!amenity.property_id) return result;
+    const list = result[amenity.property_id] ?? [];
+    list.push(amenity);
+    result[amenity.property_id] = list;
+    return result;
+  }, {});
+}
+
 type ListingPublishFailureCategory =
   | "authentication"
   | "authorization"
@@ -599,6 +632,48 @@ function makePropertySlug(title: string): string {
     .replace(/^-|-$/g, "")
     .slice(0, 80);
   return `${base || "property"}-${crypto.randomUUID().slice(0, 8)}`;
+}
+
+function additionalFeeInsertRow(
+  propertyId: string,
+  userId: string,
+  fee: AdditionalFeeDraft,
+): Database["public"]["Tables"]["property_fees"]["Insert"] {
+  if (additionalFeeValidationError(fee) !== null) {
+    throw new Error("An additional property fee is invalid. Review the fee amount and details.");
+  }
+  if (fee.basis === "fixed") {
+    const amountMinorBig = BigInt(fee.amount.trim()) * 100n;
+    if (amountMinorBig > BigInt(Number.MAX_SAFE_INTEGER)) {
+      throw new Error("An additional property fee is too large to save.");
+    }
+    return {
+      property_id: propertyId,
+      fee_type: fee.type,
+      custom_label: fee.type === "other" ? fee.customLabel.trim() : null,
+      amount_basis: "fixed",
+      amount_minor: Number(amountMinorBig),
+      percentage_basis_points: null,
+      frequency: fee.frequency,
+      description: fee.description.trim() || null,
+      created_by: userId,
+    };
+  }
+  const percentageBasisPoints = percentageToBasisPoints(fee.amount);
+  if (percentageBasisPoints === null) {
+    throw new Error("A percentage property fee is invalid.");
+  }
+  return {
+    property_id: propertyId,
+    fee_type: fee.type,
+    custom_label: fee.type === "other" ? fee.customLabel.trim() : null,
+    amount_basis: "percentage",
+    amount_minor: null,
+    percentage_basis_points: percentageBasisPoints,
+    frequency: fee.frequency,
+    description: fee.description.trim() || null,
+    created_by: userId,
+  };
 }
 
 
@@ -689,6 +764,17 @@ export async function publishPropertyListing(
     )
   ) {
     throw new Error("Remove phone numbers, emails or website links from public listing details.");
+  }
+  const additionalFees = input.additionalFees ?? [];
+  if (additionalFees.length > 12) {
+    throw new Error("Add no more than 12 additional property fees.");
+  }
+  for (const fee of additionalFees) {
+    const feeError = additionalFeeValidationError(fee);
+    if (feeError) throw new Error(feeError);
+  }
+  if (input.publish !== false && input.declarationAccepted !== true) {
+    throw new Error("Confirm the publication declaration before publishing your property.");
   }
 
   const uploadedPaths: Array<{ path: string; photoIndex: number }> = [];
@@ -818,6 +904,15 @@ export async function publishPropertyListing(
       if (propertyAmenitiesError) throw propertyAmenitiesError;
     }
 
+    if (additionalFees.length > 0) {
+      operation = "save additional property fees";
+      category = "database";
+      const { error: feesError } = await client
+        .from("property_fees")
+        .insert(additionalFees.map((fee) => additionalFeeInsertRow(property.id, userId, fee)));
+      if (feesError) throw feesError;
+    }
+
     const mediaRows: Database["public"]["Tables"]["property_media"]["Insert"][] = [];
 
     for (const [position, photo] of input.photos.entries()) {
@@ -870,6 +965,18 @@ export async function publishPropertyListing(
       // The listing and its media remain private under the existing draft RLS rules.
       return { id: property.id, slug: property.slug };
     }
+
+    operation = "record the publication declaration";
+    category = "database";
+    const { error: declarationError } = await client
+      .from("property_publication_declarations")
+      .insert({
+        property_id: property.id,
+        user_id: userId,
+        declaration_version: LISTING_DECLARATION_VERSION,
+        declaration_text: LISTING_DECLARATION_TEXT,
+      });
+    if (declarationError) throw declarationError;
 
     operation = "publish the property";
     category = "database";
@@ -2076,4 +2183,466 @@ export function clearTruestayLocalCache(
     }
   }
   return removed;
+}
+
+export interface ManagedPropertyMedia {
+  id: string;
+  property_id: string;
+  storage_path: string;
+  mime_type: string;
+  position: number;
+  url: string | null;
+}
+
+export interface ManagedPropertySummary {
+  property: Database["public"]["Tables"]["properties"]["Row"];
+  privateDetails: Pick<
+    Database["public"]["Tables"]["property_private_details"]["Row"],
+    "exact_address" | "latitude" | "longitude"
+  > | null;
+  media: ManagedPropertyMedia[];
+  amenities: Array<{ slug: string; name: string; category: string | null }>;
+  fees: Database["public"]["Tables"]["property_fees"]["Row"][];
+  declaration: Pick<
+    Database["public"]["Tables"]["property_publication_declarations"]["Row"],
+    "declaration_version" | "accepted_at"
+  > | null;
+}
+
+/** Load signed URLs for managed (including draft) property images. */
+export async function listManagedPropertyMedia(
+  client: TrueStaySupabaseClient,
+  propertyIds: string[],
+): Promise<ManagedPropertyMedia[]> {
+  if (propertyIds.length === 0) return [];
+
+  const { data: media, error } = await client
+    .from("property_media")
+    .select("id, property_id, storage_path, mime_type, position")
+    .in("property_id", propertyIds)
+    .order("position", { ascending: true });
+  if (error) throw error;
+  if (!media?.length) return [];
+
+  const { data: signedUrls, error: signedUrlError } = await client.storage
+    .from("property-media")
+    .createSignedUrls(
+      media.map((item) => item.storage_path),
+      60 * 60,
+    );
+  if (signedUrlError) throw signedUrlError;
+  const urlByPath = new Map((signedUrls ?? []).map((item) => [item.path, item.signedUrl]));
+
+  return media.map((item) => ({
+    ...item,
+    url: urlByPath.get(item.storage_path) ?? null,
+  }));
+}
+
+/**
+ * Refetch the complete persisted listing after save/publish. RLS still governs
+ * access; only owners, creators, active representatives or admins can read it.
+ */
+export async function getManagedPropertySummary(
+  client: TrueStaySupabaseClient,
+  propertyId: string,
+): Promise<ManagedPropertySummary> {
+  const { data: property, error: propertyError } = await client
+    .from("properties")
+    .select("*")
+    .eq("id", propertyId)
+    .maybeSingle();
+  if (propertyError) throw propertyError;
+  if (!property) throw new Error("The saved property could not be loaded.");
+
+  const [privateResult, media, amenityLinksResult, feesResult, declarationResult] =
+    await Promise.all([
+      client
+        .from("property_private_details")
+        .select("exact_address, latitude, longitude")
+        .eq("property_id", propertyId)
+        .maybeSingle(),
+      listManagedPropertyMedia(client, [propertyId]),
+      client
+        .from("property_amenities")
+        .select("amenity_id")
+        .eq("property_id", propertyId),
+      client
+        .from("property_fees")
+        .select("*")
+        .eq("property_id", propertyId)
+        .order("created_at", { ascending: true }),
+      client
+        .from("property_publication_declarations")
+        .select("declaration_version, accepted_at")
+        .eq("property_id", propertyId)
+        .order("accepted_at", { ascending: false })
+        .limit(1)
+        .maybeSingle(),
+    ]);
+
+  if (privateResult.error) throw privateResult.error;
+  if (amenityLinksResult.error) throw amenityLinksResult.error;
+  if (feesResult.error) throw feesResult.error;
+  if (declarationResult.error) throw declarationResult.error;
+
+  const amenityIds = (amenityLinksResult.data ?? []).map((row) => row.amenity_id);
+  let amenities: Array<{ slug: string; name: string; category: string | null }> = [];
+  if (amenityIds.length > 0) {
+    const { data, error } = await client
+      .from("amenities")
+      .select("slug, name, category")
+      .in("id", amenityIds)
+      .order("category", { ascending: true })
+      .order("name", { ascending: true });
+    if (error) throw error;
+    amenities = (data ?? []) as Array<{ slug: string; name: string; category: string | null }>;
+  }
+
+  return {
+    property,
+    privateDetails: privateResult.data ?? null,
+    media,
+    amenities,
+    fees: feesResult.data ?? [],
+    declaration: declarationResult.data ?? null,
+  };
+}
+
+export async function updateManagedPropertyStatus(
+  client: TrueStaySupabaseClient,
+  propertyId: string,
+  status: "published" | "archived",
+): Promise<{ id: string; status: string }> {
+  const { data, error } = await client
+    .from("properties")
+    .update({ status })
+    .eq("id", propertyId)
+    .select("id, status")
+    .single();
+  if (error) throw error;
+  return data;
+}
+
+export type AgentClientRow = Database["public"]["Tables"]["agent_clients"]["Row"];
+export type AgentClientInteractionRow =
+  Database["public"]["Tables"]["agent_client_interactions"]["Row"];
+export type InspectionBookingRow =
+  Database["public"]["Tables"]["inspection_bookings"]["Row"];
+
+export interface AgentClientInput {
+  full_name: string;
+  phone?: string | null;
+  email?: string | null;
+  stage?: AgentClientStage;
+  property_interest?: string | null;
+  notes?: string | null;
+}
+
+function cleanOptionalText(value: string | null | undefined, max: number): string | null {
+  if (value === null || value === undefined) return null;
+  const trimmed = value.trim();
+  return trimmed ? trimmed.slice(0, max) : null;
+}
+
+function validateAgentClientInput(input: AgentClientInput): void {
+  const name = input.full_name.trim();
+  if (name.length < 1 || name.length > 160) {
+    throw new Error("Enter the client's full name.");
+  }
+  if (input.phone && input.phone.trim().length > 40) {
+    throw new Error("Keep the phone number under 40 characters.");
+  }
+  if (input.email && input.email.trim() && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(input.email.trim())) {
+    throw new Error("Enter a valid client email address or leave it blank.");
+  }
+  if (input.notes && input.notes.length > 1000) {
+    throw new Error("Keep client notes under 1,000 characters.");
+  }
+}
+
+export async function listAgentClients(
+  client: TrueStaySupabaseClient,
+  userId: string,
+): Promise<AgentClientRow[]> {
+  const { data, error } = await client
+    .from("agent_clients")
+    .select("*")
+    .eq("agent_user_id", userId)
+    .order("updated_at", { ascending: false })
+    .limit(200);
+  if (error) throw error;
+  return data ?? [];
+}
+
+export async function createAgentClient(
+  client: TrueStaySupabaseClient,
+  userId: string,
+  input: AgentClientInput,
+): Promise<AgentClientRow> {
+  validateAgentClientInput(input);
+  const { data, error } = await client
+    .from("agent_clients")
+    .insert({
+      agent_user_id: userId,
+      full_name: input.full_name.trim(),
+      phone: cleanOptionalText(input.phone, 40),
+      email: cleanOptionalText(input.email, 254),
+      stage: input.stage ?? "leads",
+      property_interest: cleanOptionalText(input.property_interest, 240),
+      notes: cleanOptionalText(input.notes, 1000),
+    })
+    .select("*")
+    .single();
+  if (error) throw error;
+  return data;
+}
+
+export async function updateAgentClient(
+  client: TrueStaySupabaseClient,
+  userId: string,
+  clientId: string,
+  input: Partial<AgentClientInput>,
+): Promise<AgentClientRow> {
+  if (input.full_name !== undefined) {
+    validateAgentClientInput({
+      full_name: input.full_name,
+      phone: input.phone,
+      email: input.email,
+      notes: input.notes,
+    });
+  } else {
+    if (input.phone && input.phone.trim().length > 40) {
+      throw new Error("Keep the phone number under 40 characters.");
+    }
+    if (input.email && input.email.trim() && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(input.email.trim())) {
+      throw new Error("Enter a valid client email address or leave it blank.");
+    }
+    if (input.notes && input.notes.length > 1000) {
+      throw new Error("Keep client notes under 1,000 characters.");
+    }
+  }
+  const patch: Database["public"]["Tables"]["agent_clients"]["Update"] = {};
+  if (input.full_name !== undefined) patch.full_name = input.full_name.trim();
+  if (input.phone !== undefined) patch.phone = cleanOptionalText(input.phone, 40);
+  if (input.email !== undefined) patch.email = cleanOptionalText(input.email, 254);
+  if (input.stage !== undefined) patch.stage = input.stage;
+  if (input.property_interest !== undefined) {
+    patch.property_interest = cleanOptionalText(input.property_interest, 240);
+  }
+  if (input.notes !== undefined) patch.notes = cleanOptionalText(input.notes, 1000);
+
+  const { data, error } = await client
+    .from("agent_clients")
+    .update(patch)
+    .eq("id", clientId)
+    .eq("agent_user_id", userId)
+    .select("*")
+    .single();
+  if (error) throw error;
+  return data;
+}
+
+export async function deleteAgentClient(
+  client: TrueStaySupabaseClient,
+  userId: string,
+  clientId: string,
+): Promise<void> {
+  const { error } = await client
+    .from("agent_clients")
+    .delete()
+    .eq("id", clientId)
+    .eq("agent_user_id", userId);
+  if (error) throw error;
+}
+
+export async function listAgentClientInteractions(
+  client: TrueStaySupabaseClient,
+  userId: string,
+  clientIds?: string[],
+): Promise<AgentClientInteractionRow[]> {
+  let query = client
+    .from("agent_client_interactions")
+    .select("*")
+    .eq("agent_user_id", userId)
+    .order("occurred_at", { ascending: false })
+    .limit(300);
+  if (clientIds) {
+    if (clientIds.length === 0) return [];
+    query = query.in("client_id", clientIds);
+  }
+  const { data, error } = await query;
+  if (error) throw error;
+  return data ?? [];
+}
+
+export async function createAgentClientInteraction(
+  client: TrueStaySupabaseClient,
+  userId: string,
+  clientId: string,
+  input: { interaction_type: ClientInteractionType; summary: string; occurred_at?: string },
+): Promise<AgentClientInteractionRow> {
+  const summary = input.summary.trim();
+  if (summary.length < 1 || summary.length > 1000) {
+    throw new Error("Enter a summary of the interaction.");
+  }
+  const { data, error } = await client
+    .from("agent_client_interactions")
+    .insert({
+      client_id: clientId,
+      agent_user_id: userId,
+      interaction_type: input.interaction_type,
+      summary,
+      occurred_at: input.occurred_at ?? new Date().toISOString(),
+    })
+    .select("*")
+    .single();
+  if (error) throw error;
+  return data;
+}
+
+export interface InspectionBookingInput {
+  client_id?: string | null;
+  property_id?: string | null;
+  client_name: string;
+  property_label?: string | null;
+  scheduled_at: string;
+  status?: InspectionBookingStatus;
+  notes?: string | null;
+}
+
+function validateInspectionInput(input: InspectionBookingInput): void {
+  if (!input.client_name.trim() || input.client_name.trim().length > 160) {
+    throw new Error("Enter the client name for the inspection.");
+  }
+  const when = new Date(input.scheduled_at);
+  if (Number.isNaN(when.getTime())) {
+    throw new Error("Choose a valid inspection date and time.");
+  }
+  if (input.notes && input.notes.length > 1000) {
+    throw new Error("Keep inspection notes under 1,000 characters.");
+  }
+}
+
+export interface InspectionBookingItem extends InspectionBookingRow {
+  property: Pick<
+    Database["public"]["Tables"]["properties"]["Row"],
+    "id" | "slug" | "title" | "status" | "city" | "state" | "area" | "price_minor" | "currency"
+  > | null;
+  client: Pick<AgentClientRow, "id" | "full_name" | "phone" | "email"> | null;
+}
+
+export async function listInspectionBookings(
+  client: TrueStaySupabaseClient,
+  userId: string,
+): Promise<InspectionBookingItem[]> {
+  const { data, error } = await client
+    .from("inspection_bookings")
+    .select("*")
+    .eq("agent_user_id", userId)
+    .order("scheduled_at", { ascending: true })
+    .limit(200);
+  if (error) throw error;
+  const bookings = data ?? [];
+  if (bookings.length === 0) return [];
+
+  const propertyIds = Array.from(
+    new Set(bookings.map((booking) => booking.property_id).filter((id): id is string => Boolean(id))),
+  );
+  const clientIds = Array.from(
+    new Set(bookings.map((booking) => booking.client_id).filter((id): id is string => Boolean(id))),
+  );
+  const [propertiesResult, clientsResult] = await Promise.all([
+    propertyIds.length > 0
+      ? client
+          .from("properties")
+          .select("id, slug, title, status, city, state, area, price_minor, currency")
+          .in("id", propertyIds)
+      : Promise.resolve({ data: [], error: null }),
+    clientIds.length > 0
+      ? client
+          .from("agent_clients")
+          .select("id, full_name, phone, email")
+          .in("id", clientIds)
+          .eq("agent_user_id", userId)
+      : Promise.resolve({ data: [], error: null }),
+  ]);
+  if (propertiesResult.error) throw propertiesResult.error;
+  if (clientsResult.error) throw clientsResult.error;
+
+  const propertyById = new Map(
+    ((propertiesResult.data ?? []) as NonNullable<InspectionBookingItem["property"]>[]).map(
+      (property) => [property.id, property],
+    ),
+  );
+  const clientById = new Map(
+    ((clientsResult.data ?? []) as NonNullable<InspectionBookingItem["client"]>[]).map(
+      (clientRow) => [clientRow.id, clientRow],
+    ),
+  );
+
+  return bookings.map((booking) => ({
+    ...booking,
+    property: booking.property_id ? propertyById.get(booking.property_id) ?? null : null,
+    client: booking.client_id ? clientById.get(booking.client_id) ?? null : null,
+  }));
+}
+
+export async function createInspectionBooking(
+  client: TrueStaySupabaseClient,
+  userId: string,
+  input: InspectionBookingInput,
+): Promise<InspectionBookingRow> {
+  validateInspectionInput(input);
+  const { data, error } = await client
+    .from("inspection_bookings")
+    .insert({
+      agent_user_id: userId,
+      client_id: input.client_id ?? null,
+      property_id: input.property_id ?? null,
+      client_name: input.client_name.trim(),
+      property_label: cleanOptionalText(input.property_label, 240),
+      scheduled_at: new Date(input.scheduled_at).toISOString(),
+      status: input.status ?? "pending",
+      notes: cleanOptionalText(input.notes, 1000),
+    })
+    .select("*")
+    .single();
+  if (error) throw error;
+  return data;
+}
+
+export async function updateInspectionBookingStatus(
+  client: TrueStaySupabaseClient,
+  userId: string,
+  bookingId: string,
+  status: InspectionBookingStatus,
+  notes?: string | null,
+): Promise<InspectionBookingRow> {
+  const patch: Database["public"]["Tables"]["inspection_bookings"]["Update"] = { status };
+  if (notes !== undefined) patch.notes = cleanOptionalText(notes, 1000);
+  const { data, error } = await client
+    .from("inspection_bookings")
+    .update(patch)
+    .eq("id", bookingId)
+    .eq("agent_user_id", userId)
+    .select("*")
+    .single();
+  if (error) throw error;
+  return data;
+}
+
+export function describeWorkspaceError(error: unknown, fallback: string): string {
+  const { code, message } = readError(error);
+  const text = message.toLowerCase();
+  if (code === "42501" || text.includes("row-level security")) {
+    return "You do not have permission to change this workspace record.";
+  }
+  if (code === "23505") {
+    return "That record already exists.";
+  }
+  if (text.includes("failed to fetch") || text.includes("network")) {
+    return "We couldn’t reach TrueStay. Check your connection and try again.";
+  }
+  return error instanceof Error && error.message ? error.message : fallback;
 }

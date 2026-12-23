@@ -498,6 +498,169 @@ export type Database = {
         };
         Relationships: [];
       };
+      property_fees: {
+        Row: {
+          id: string;
+          property_id: string;
+          fee_type: string;
+          custom_label: string | null;
+          amount_basis: string;
+          amount_minor: number | null;
+          percentage_basis_points: number | null;
+          frequency: string;
+          description: string | null;
+          created_by: string | null;
+          created_at: string;
+          updated_at: string;
+        };
+        Insert: {
+          id?: string;
+          property_id: string;
+          fee_type: string;
+          custom_label?: string | null;
+          amount_basis: string;
+          amount_minor?: number | null;
+          percentage_basis_points?: number | null;
+          frequency: string;
+          description?: string | null;
+          created_by?: string | null;
+          created_at?: string;
+          updated_at?: string;
+        };
+        Update: {
+          property_id?: string;
+          fee_type?: string;
+          custom_label?: string | null;
+          amount_basis?: string;
+          amount_minor?: number | null;
+          percentage_basis_points?: number | null;
+          frequency?: string;
+          description?: string | null;
+          updated_at?: string;
+        };
+        Relationships: [];
+      };
+      property_publication_declarations: {
+        Row: {
+          id: string;
+          property_id: string;
+          user_id: string;
+          declaration_version: string;
+          declaration_text: string;
+          accepted_at: string;
+        };
+        Insert: {
+          id?: string;
+          property_id: string;
+          user_id: string;
+          declaration_version: string;
+          declaration_text: string;
+          accepted_at?: string;
+        };
+        Update: never;
+        Relationships: [];
+      };
+      agent_clients: {
+        Row: {
+          id: string;
+          agent_user_id: string;
+          full_name: string;
+          phone: string | null;
+          email: string | null;
+          stage: string;
+          property_interest: string | null;
+          notes: string | null;
+          created_at: string;
+          updated_at: string;
+        };
+        Insert: {
+          id?: string;
+          agent_user_id: string;
+          full_name: string;
+          phone?: string | null;
+          email?: string | null;
+          stage?: string;
+          property_interest?: string | null;
+          notes?: string | null;
+          created_at?: string;
+          updated_at?: string;
+        };
+        Update: {
+          full_name?: string;
+          phone?: string | null;
+          email?: string | null;
+          stage?: string;
+          property_interest?: string | null;
+          notes?: string | null;
+          updated_at?: string;
+        };
+        Relationships: [];
+      };
+      agent_client_interactions: {
+        Row: {
+          id: string;
+          client_id: string;
+          agent_user_id: string;
+          interaction_type: string;
+          summary: string;
+          occurred_at: string;
+          created_at: string;
+        };
+        Insert: {
+          id?: string;
+          client_id: string;
+          agent_user_id: string;
+          interaction_type?: string;
+          summary: string;
+          occurred_at?: string;
+          created_at?: string;
+        };
+        Update: {
+          interaction_type?: string;
+          summary?: string;
+          occurred_at?: string;
+        };
+        Relationships: [];
+      };
+      inspection_bookings: {
+        Row: {
+          id: string;
+          agent_user_id: string;
+          client_id: string | null;
+          property_id: string | null;
+          client_name: string;
+          property_label: string | null;
+          scheduled_at: string;
+          status: string;
+          notes: string | null;
+          created_at: string;
+          updated_at: string;
+        };
+        Insert: {
+          id?: string;
+          agent_user_id: string;
+          client_id?: string | null;
+          property_id?: string | null;
+          client_name: string;
+          property_label?: string | null;
+          scheduled_at: string;
+          status?: string;
+          notes?: string | null;
+          created_at?: string;
+          updated_at?: string;
+        };
+        Update: {
+          client_id?: string | null;
+          property_id?: string | null;
+          client_name?: string;
+          property_label?: string | null;
+          scheduled_at?: string;
+          status?: string;
+          notes?: string | null;
+          updated_at?: string;
+        };
+        Relationships: [];
+      };
       property_media: {
         Row: {
           id: string;
@@ -600,6 +763,21 @@ export type Database = {
           slug: string;
           name: string;
           category: string | null;
+        };
+        Relationships: [];
+      };
+      public_property_fees: {
+        Row: {
+          id: string;
+          property_id: string;
+          fee_type: string;
+          custom_label: string | null;
+          amount_basis: string;
+          amount_minor: number | null;
+          percentage_basis_points: number | null;
+          frequency: string;
+          description: string | null;
+          created_at: string;
         };
         Relationships: [];
       };

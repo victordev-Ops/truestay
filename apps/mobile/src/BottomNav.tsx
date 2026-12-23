@@ -22,7 +22,7 @@ export function BottomNav({
     if (id === "property") return activeView === "properties" || activeView === "property";
     if (id === "services") return activeView === "services" || activeView === "service";
     if (id === "bills") return activeView === "bills";
-    if (id === "account") return activeView === "account";
+    if (id === "account") return activeView === "account" || activeView === "dashboard" || activeView === "listing";
     return false;
   }
 

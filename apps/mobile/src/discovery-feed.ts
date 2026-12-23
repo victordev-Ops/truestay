@@ -1,8 +1,10 @@
 import { useCallback, useEffect, useState } from "react";
 import {
   listPublishedProperties,
+  listPublishedPropertyAmenitiesForProperties,
   listPublishedPropertyImages,
   type PublicProperty,
+  type PublicPropertyAmenity,
   type TrueStaySupabaseClient,
 } from "@truestay/data-access";
 import type { Destination } from "./navigation";
@@ -29,6 +31,9 @@ export function useDiscoveryFeed(
 ) {
   const [properties, setProperties] = useState<PublicProperty[]>([]);
   const [propertyImages, setPropertyImages] = useState<Record<string, string>>({});
+  const [propertyAmenities, setPropertyAmenities] = useState<
+    Record<string, PublicPropertyAmenity[]>
+  >({});
   const [feedState, setFeedState] = useState<FeedState>(client ? "loading" : "missing-config");
   const [mediaError, setMediaError] = useState("");
   const [reloadKey, setReloadKey] = useState(0);
@@ -50,19 +55,26 @@ export function useDiscoveryFeed(
         setFeedState(rows.length ? "ready" : "empty");
         if (rows.length === 0) {
           setPropertyImages({});
+          setPropertyAmenities({});
           return;
         }
 
-        try {
-          const images = await listPublishedPropertyImages(
-            client,
-            rows.map((property) => property.id),
-          );
-          if (!active) return;
-          setPropertyImages(imageMapFrom(images));
-        } catch (error: unknown) {
-          console.error("Failed to load published property photos", error);
-          if (active) setMediaError(mediaErrorMessage);
+        const propertyIds = rows.map((property) => property.id);
+        const [imagesResult, amenitiesResult] = await Promise.allSettled([
+          listPublishedPropertyImages(client, propertyIds),
+          listPublishedPropertyAmenitiesForProperties(client, propertyIds),
+        ]);
+        if (!active) return;
+        if (imagesResult.status === "fulfilled") {
+          setPropertyImages(imageMapFrom(imagesResult.value));
+        } else {
+          console.error("Failed to load published property photos", imagesResult.reason);
+          setMediaError(mediaErrorMessage);
+        }
+        if (amenitiesResult.status === "fulfilled") {
+          setPropertyAmenities(amenitiesResult.value);
+        } else {
+          console.error("Failed to load published property amenities", amenitiesResult.reason);
         }
       })
       .catch((error: unknown) => {
@@ -77,7 +89,7 @@ export function useDiscoveryFeed(
 
   const reload = useCallback(() => setReloadKey((value) => value + 1), []);
 
-  return { properties, propertyImages, feedState, mediaError, reload };
+  return { properties, propertyImages, propertyAmenities, feedState, mediaError, reload };
 }
 
 export type NavigationHandler = (destination: Destination) => void;

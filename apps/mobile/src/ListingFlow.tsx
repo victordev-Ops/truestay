@@ -1,33 +1,42 @@
 import { useEffect, useRef, useState, type ChangeEvent } from "react";
 import {
+  getManagedPropertySummary,
   publishPropertyListing,
+  type ManagedPropertySummary,
   type SupabaseEnv,
   type TrueStaySupabaseClient,
 } from "@truestay/data-access";
 import {
+  ADDITIONAL_FEE_BASES,
+  ADDITIONAL_FEE_FREQUENCIES,
+  ADDITIONAL_FEE_TYPES,
   AD_TYPE_OPTIONS,
   AMENITY_GROUPS,
   BHK_OPTIONS,
+  HOME_TYPE_OPTIONS,
+  LISTING_DECLARATION_TEXT,
   LISTING_STEPS,
+  MAX_ADDITIONAL_FEES,
   MEDIA_SLOT_COUNT,
   NIGERIAN_CITIES,
   NIGERIAN_STATES,
   OTHER_CITY_VALUE,
   PROPERTY_CATEGORY_OPTIONS,
   ROOM_COUNT_OPTIONS,
-  adTypeLabel,
+  additionalFeeDisplay,
+  additionalFeeValidationError,
   amenityLabel,
-  bedroomCount,
   bhkLabel,
   categoryLabel,
+  createAdditionalFeeDraft,
   createEmptyListingDraft,
   digitsOnly,
+  formatMinorUnits,
   formatNaira,
   formatNairaInput,
-  homeTypeLabel,
   isPositiveNaira,
   isStepValid,
-  listingDescription,
+  listingFinancialBreakdown,
   listingImageValidationError,
   listingTitle,
   normalizeListingImageFile,
@@ -35,9 +44,9 @@ import {
   purposeForDraft,
   resolveCityName,
   resolveStateName,
-  roomCount,
   roleCanManageProperties,
   stepValidationMessage,
+  type AdditionalFeeDraft,
   type ListingAdType,
   type ListingCategory,
   type ListingDraft,
@@ -49,6 +58,8 @@ import {
   optionalNairaToMinorUnits,
   visibleHomeTypeOptions,
 } from "./listing-helpers";
+import { CustomSelect } from "./CustomSelect";
+import { LocationPicker } from "./LocationPicker";
 
 type MobileMediaItem = {
   name: string;
@@ -59,7 +70,8 @@ type MobileMediaItem = {
   error?: string;
 };
 
-type SubmitResult = {
+export type SubmitResult = {
+  propertyId: string;
   mode: "draft" | "published";
   slug: string;
   title: string;
@@ -72,14 +84,8 @@ type ListingFlowProps = {
   storageEnv: SupabaseEnv;
   onBack: () => void;
   onDone: (result: SubmitResult) => void;
-};
-
-const STEP_HEADINGS: Record<ListingStep, string> = {
-  1: "Choose a city",
-  2: "Property type",
-  3: "Details",
-  4: "Photos",
-  5: "Review",
+  onViewProperty?: (slug: string) => void;
+  onGoWorkspace?: () => void;
 };
 
 function CheckMark() {
@@ -90,6 +96,10 @@ function CheckMark() {
   );
 }
 
+function Spinner() {
+  return <span className="m-lf-spinner" aria-hidden="true" />;
+}
+
 export function ListingFlow({
   client,
   activeRole,
@@ -97,6 +107,8 @@ export function ListingFlow({
   storageEnv,
   onBack,
   onDone,
+  onViewProperty,
+  onGoWorkspace,
 }: ListingFlowProps) {
   const [draft, setDraft] = useState<ListingDraft>(() => {
     const empty = createEmptyListingDraft();
@@ -107,7 +119,11 @@ export function ListingFlow({
   const [step, setStep] = useState<ListingStep>(1);
   const [error, setError] = useState("");
   const [saving, setSaving] = useState<"draft" | "publish" | null>(null);
+  const [lastSaveAction, setLastSaveAction] = useState<"draft" | "publish" | null>(null);
   const [submitted, setSubmitted] = useState<SubmitResult | null>(null);
+  const [summary, setSummary] = useState<ManagedPropertySummary | null>(null);
+  const [summaryLoading, setSummaryLoading] = useState(false);
+  const [summaryError, setSummaryError] = useState("");
   const [media, setMedia] = useState<(MobileMediaItem | null)[]>(() =>
     Array.from({ length: MEDIA_SLOT_COUNT }, () => null),
   );
@@ -118,9 +134,7 @@ export function ListingFlow({
   const savingRef = useRef(false);
 
   useEffect(() => {
-    const activeUrls = new Set(
-      media.flatMap((item) => (item ? [item.url] : [])),
-    );
+    const activeUrls = new Set(media.flatMap((item) => (item ? [item.url] : [])));
     const urls = createdUrls.current;
     urls.forEach((url) => {
       if (!activeUrls.has(url)) {
@@ -141,11 +155,32 @@ export function ListingFlow({
   const homes = visibleHomeTypeOptions(draft.propertyCategory);
   const mediaCount = media.filter(Boolean).length;
   const publishing = saving !== null;
-  const heading = STEP_HEADINGS[step];
+  const currentStep = LISTING_STEPS[step - 1];
+  const breakdown = listingFinancialBreakdown(draft);
 
   function updateDraft(patch: Partial<ListingDraft>) {
     setDraft((current) => ({ ...current, ...patch }));
     if (error) setError("");
+  }
+
+  function updateFee(feeId: string, patch: Partial<AdditionalFeeDraft>) {
+    updateDraft({
+      additionalFees: draft.additionalFees.map((fee) =>
+        fee.id === feeId ? { ...fee, ...patch } : fee,
+      ),
+    });
+  }
+
+  function addFee() {
+    if (draft.additionalFees.length >= MAX_ADDITIONAL_FEES) {
+      setError(`You can add up to ${MAX_ADDITIONAL_FEES} additional property fees.`);
+      return;
+    }
+    updateDraft({ additionalFees: [...draft.additionalFees, createAdditionalFeeDraft()] });
+  }
+
+  function removeFee(feeId: string) {
+    updateDraft({ additionalFees: draft.additionalFees.filter((fee) => fee.id !== feeId) });
   }
 
   function goNext() {
@@ -163,6 +198,22 @@ export function ListingFlow({
       setStep((current) => (current - 1) as ListingStep);
     } else {
       onBack();
+    }
+  }
+
+  async function loadSummary(propertyId: string) {
+    setSummaryLoading(true);
+    setSummaryError("");
+    try {
+      setSummary(await getManagedPropertySummary(client, propertyId));
+    } catch (loadError) {
+      setSummaryError(
+        loadError instanceof Error
+          ? `Saved, but the full summary could not be refreshed: ${loadError.message}`
+          : "Saved, but the full summary could not be refreshed.",
+      );
+    } finally {
+      setSummaryLoading(false);
     }
   }
 
@@ -190,9 +241,7 @@ export function ListingFlow({
         url = await new Promise<string>((resolve, reject) => {
           const reader = new FileReader();
           reader.onload = () =>
-            typeof reader.result === "string"
-              ? resolve(reader.result)
-              : reject(new Error("unreadable"));
+            typeof reader.result === "string" ? resolve(reader.result) : reject(new Error("unreadable"));
           reader.onerror = () => reject(new Error("unreadable"));
           reader.readAsDataURL(normalized);
         });
@@ -209,13 +258,7 @@ export function ListingFlow({
     setMedia((current) =>
       current.map((item, itemIndex) =>
         itemIndex === index
-          ? {
-              name: normalized.name,
-              url,
-              file: normalized,
-              status: "ready",
-              progress: 0,
-            }
+          ? { name: normalized.name, url, file: normalized, status: "ready", progress: 0 }
           : item,
       ),
     );
@@ -226,9 +269,7 @@ export function ListingFlow({
   }
 
   function removeMedia(index: number) {
-    setMedia((current) =>
-      current.map((item, itemIndex) => (itemIndex === index ? null : item)),
-    );
+    setMedia((current) => current.map((item, itemIndex) => (itemIndex === index ? null : item)));
     setSlotErrors((current) =>
       current.map((message, itemIndex) => (itemIndex === index ? null : message)),
     );
@@ -250,17 +291,20 @@ export function ListingFlow({
       }
     }
 
-    const photoItems = media.filter(
-      (item): item is MobileMediaItem => item !== null,
-    );
+    const photoItems = media.filter((item): item is MobileMediaItem => item !== null);
     if (publish && photoItems.length === 0) {
-      setStep(4);
+      setStep(5);
       setError("Add at least one photo to publish. Drafts can be saved without photos.");
       return;
     }
     if (slotErrors.some(Boolean)) {
-      setStep(4);
+      setStep(5);
       setError("Replace or remove any photo that could not be added.");
+      return;
+    }
+    if (publish && !draft.declarationAccepted) {
+      setStep(5);
+      setError("Confirm the publication declaration before publishing your property.");
       return;
     }
 
@@ -276,23 +320,23 @@ export function ListingFlow({
       setError("Maintenance should be a whole Naira amount, or left blank.");
       return;
     }
+    for (const fee of draft.additionalFees) {
+      const feeError = additionalFeeValidationError(fee);
+      if (feeError) {
+        setStep(3);
+        setError(feeError);
+        return;
+      }
+    }
 
     setError("");
+    setLastSaveAction(publish ? "publish" : "draft");
     savingRef.current = true;
     setSaving(publish ? "publish" : "draft");
-    const photoSlotIndexes = media.flatMap((item, index) =>
-      item ? [index] : [],
-    );
+    const photoSlotIndexes = media.flatMap((item, index) => (item ? [index] : []));
     setMedia((current) =>
       current.map((item) =>
-        item
-          ? {
-              ...item,
-              status: "ready",
-              progress: 0,
-              error: undefined,
-            }
-          : null,
+        item ? { ...item, status: "ready", progress: 0, error: undefined } : null,
       ),
     );
 
@@ -305,12 +349,18 @@ export function ListingFlow({
         purpose: purposeForDraft(draft),
         propertyType: propertyTypeForDraft(draft),
         title: listingTitle(draft),
-        description: listingDescription(draft),
+        description: `${listingTitle(draft)}. Located in ${
+          draft.area.trim() ? `${draft.area.trim()}, ` : ""
+        }${resolveCityName(draft)}, ${resolveStateName(draft)}.${
+          draft.amenities.length
+            ? ` Features include ${draft.amenities.map(amenityLabel).join(", ")}.`
+            : ""
+        }`,
         priceMinor,
         maintenanceFeeMinor: maintenanceMinor,
-        bedrooms: bedroomCount(draft.bhk),
-        bathrooms: roomCount(draft.bathrooms),
-        toilets: roomCount(draft.toilets),
+        bedrooms: draft.bhk === "na" ? null : Number(draft.bhk.replace("+", "")) || null,
+        bathrooms: draft.bathrooms === "0" ? 0 : Number(draft.bathrooms) || null,
+        toilets: draft.toilets === "0" ? 0 : Number(draft.toilets) || null,
         state: resolveStateName(draft),
         city: resolveCityName(draft),
         area: draft.area.trim() || null,
@@ -318,6 +368,8 @@ export function ListingFlow({
         latitude: draft.latitude,
         longitude: draft.longitude,
         amenitySlugs: draft.amenities,
+        additionalFees: draft.additionalFees,
+        declarationAccepted: publish ? draft.declarationAccepted : false,
         photos: photoItems.map((item) => item.file),
         publish,
         storageEnv,
@@ -330,9 +382,7 @@ export function ListingFlow({
                 ? {
                     ...item,
                     status: status === "failed" ? "error" : status,
-                    progress:
-                      details?.progress ??
-                      (status === "uploaded" ? 100 : item.progress),
+                    progress: details?.progress ?? (status === "uploaded" ? 100 : item.progress),
                     error: details?.error,
                   }
                 : item,
@@ -340,13 +390,17 @@ export function ListingFlow({
           );
         },
       });
-      setSubmitted({
+      const resultValue: SubmitResult = {
+        propertyId: result.id,
         mode: publish ? "published" : "draft",
         slug: result.slug,
         title: listingTitle(draft),
-      });
+      };
+      setSubmitted(resultValue);
+      setSummary(null);
+      await loadSummary(result.id);
     } catch (publishError) {
-      setStep(publish && photoItems.length === 0 ? 4 : 5);
+      setStep(5);
       setError(
         publishError instanceof Error
           ? publishError.message
@@ -360,6 +414,7 @@ export function ListingFlow({
 
   if (submitted) {
     const published = submitted.mode === "published";
+    const property = summary?.property;
     return (
       <main className="mobile-listing">
         <div className="m-lf-scroll">
@@ -368,24 +423,126 @@ export function ListingFlow({
               <CheckMark />
             </span>
             <p className="m-lf-eyebrow">{published ? "LIVE ON TRUESTAY" : "PRIVATE DRAFT"}</p>
-            <h1>{published ? "Listing published" : "Draft saved"}</h1>
-            <p className="m-lf-success-title">{submitted.title}</p>
+            <h1>{published ? "Your property is now live on TrueStay." : "Your property draft is saved."}</h1>
+            <p className="m-lf-success-title">{property?.title ?? submitted.title}</p>
             <p className="m-lf-success-note">
               {published
-                ? "Your property is now visible in public search. Authorization remains unverified until reviewed."
+                ? "Your listing is publicly available in property search. Publishing does not verify your identity or property authorization."
                 : "Only your account can see this draft. It is not in public search."}
             </p>
+
+            {summaryLoading && <p className="m-lf-hint" role="status">Refreshing saved listing…</p>}
+            {summaryError && (
+              <div className="m-lf-error" role="alert">
+                <span>{summaryError}</span>
+                <button
+                  type="button"
+                  className="m-lf-secondary"
+                  onClick={() => void loadSummary(submitted.propertyId)}
+                >
+                  Retry
+                </button>
+              </div>
+            )}
+
+            {summary ? (
+              <dl className="m-lf-summary">
+                <div><dt>Status</dt><dd>{summary.property.status.replaceAll("_", " ")}</dd></div>
+                <div>
+                  <dt>Location</dt>
+                  <dd>{[summary.property.area, summary.property.city, summary.property.state].filter(Boolean).join(", ")}</dd>
+                </div>
+                <div>
+                  <dt>Property</dt>
+                  <dd>{summary.property.property_type.replaceAll("_", " ")} · {summary.property.purpose === "rent" ? "Rent" : "Sale"}</dd>
+                </div>
+                <div><dt>Price</dt><dd>{formatMinorUnits(summary.property.price_minor)}</dd></div>
+                {summary.property.maintenance_fee_minor !== null && (
+                  <div><dt>Maintenance</dt><dd>{formatMinorUnits(summary.property.maintenance_fee_minor)}</dd></div>
+                )}
+                <div>
+                  <dt>Beds · baths · toilets</dt>
+                  <dd>{summary.property.bedrooms ?? "—"} · {summary.property.bathrooms ?? "—"} · {summary.property.toilets ?? "—"}</dd>
+                </div>
+                <div>
+                  <dt>Exact address (private)</dt>
+                  <dd>{summary.privateDetails?.exact_address ?? "Not saved"}</dd>
+                </div>
+                <div>
+                  <dt>Coordinates</dt>
+                  <dd>
+                    {summary.privateDetails?.latitude != null && summary.privateDetails?.longitude != null
+                      ? `${summary.privateDetails.latitude.toFixed(6)}, ${summary.privateDetails.longitude.toFixed(6)}`
+                      : "No pin selected"}
+                  </dd>
+                </div>
+                <div><dt>Photos</dt><dd>{summary.media.length} saved</dd></div>
+                <div>
+                  <dt>Amenities</dt>
+                  <dd>{summary.amenities.length ? summary.amenities.map((item) => item.name).join(", ") : "Not specified"}</dd>
+                </div>
+                <div>
+                  <dt>Additional property fees</dt>
+                  <dd>
+                    {summary.fees.length
+                      ? summary.fees
+                          .map((fee) =>
+                            fee.amount_basis === "percentage"
+                              ? `${fee.custom_label ?? fee.fee_type} (${(fee.percentage_basis_points ?? 0) / 100}% · ${fee.frequency.replaceAll("_", " ")})`
+                              : `${fee.custom_label ?? fee.fee_type} (${formatMinorUnits(fee.amount_minor ?? 0)} · ${fee.frequency.replaceAll("_", " ")})`,
+                          )
+                          .join("; ")
+                      : "None added"}
+                  </dd>
+                </div>
+                <div>
+                  <dt>Declaration</dt>
+                  <dd>
+                    {summary.declaration
+                      ? `Accepted · ${summary.declaration.declaration_version}`
+                      : published
+                        ? "Recorded"
+                        : "Not required for draft"}
+                  </dd>
+                </div>
+              </dl>
+            ) : (
+              !summaryLoading && (
+                <dl className="m-lf-summary">
+                  <div><dt>Title</dt><dd>{submitted.title}</dd></div>
+                  <div><dt>Status</dt><dd>{published ? "Published" : "Draft (private)"}</dd></div>
+                  <div><dt>Price</dt><dd>{formatNaira(draft.expectedRent)}</dd></div>
+                </dl>
+              )
+            )}
+
+            {summary && summary.media.some((item) => item.url) && (
+              <div className="m-lf-review-photos" aria-label="Saved listing photos">
+                {summary.media.map((item) =>
+                  item.url ? <img key={item.id} src={item.url} alt="Saved property photo" /> : null,
+                )}
+              </div>
+            )}
+
+            <div className="m-lf-success-actions">
+              {published && onViewProperty && (
+                <button type="button" className="m-lf-secondary" onClick={() => onViewProperty(submitted.slug)}>
+                  View live property
+                </button>
+              )}
+              <button
+                type="button"
+                className="m-lf-primary"
+                onClick={() => (onGoWorkspace ? onGoWorkspace() : onDone(submitted))}
+              >
+                Go to workspace
+              </button>
+              <button type="button" className="m-lf-secondary" onClick={() => onDone(submitted)}>
+                Back to home
+              </button>
+            </div>
           </div>
         </div>
-        <footer className="m-lf-footer m-lf-footer-single">
-          <button
-            type="button"
-            className="m-lf-primary"
-            onClick={() => onDone(submitted)}
-          >
-            Back to home
-          </button>
-        </footer>
       </main>
     );
   }
@@ -413,9 +570,7 @@ export function ListingFlow({
           {LISTING_STEPS.map((item) => (
             <li
               key={item.id}
-              className={`${item.id === step ? "current" : ""} ${
-                item.id < step ? "complete" : ""
-              }`}
+              className={`${item.id === step ? "current" : ""} ${item.id < step ? "complete" : ""}`}
               aria-current={item.id === step ? "step" : undefined}
             >
               <span className="m-lf-progress-label">{item.label}</span>
@@ -424,7 +579,8 @@ export function ListingFlow({
         </ol>
 
         <div className="m-lf-body">
-          <h1 className="m-lf-heading">{heading}</h1>
+          <h1 className="m-lf-heading">{currentStep.title}</h1>
+          <p className="m-lf-hint">{currentStep.description}</p>
 
           {step === 1 && (
             <>
@@ -439,15 +595,8 @@ export function ListingFlow({
                       aria-pressed={selected}
                       onClick={() => updateDraft({ city: city.value, otherCity: "" })}
                     >
-                      <span>
-                        <strong>{city.label}</strong>
-                        <small>{city.state}</small>
-                      </span>
-                      {selected && (
-                        <span className="m-lf-choice-check" aria-hidden="true">
-                          <CheckMark />
-                        </span>
-                      )}
+                      <span><strong>{city.label}</strong><small>{city.state}</small></span>
+                      {selected && <span className="m-lf-choice-check" aria-hidden="true"><CheckMark /></span>}
                     </button>
                   );
                 })}
@@ -457,14 +606,9 @@ export function ListingFlow({
                   aria-pressed={draft.city === OTHER_CITY_VALUE}
                   onClick={() => updateDraft({ city: OTHER_CITY_VALUE })}
                 >
-                  <span>
-                    <strong>Other city</strong>
-                    <small>Anywhere in Nigeria</small>
-                  </span>
+                  <span><strong>Other city</strong><small>Anywhere in Nigeria</small></span>
                   {draft.city === OTHER_CITY_VALUE && (
-                    <span className="m-lf-choice-check" aria-hidden="true">
-                      <CheckMark />
-                    </span>
+                    <span className="m-lf-choice-check" aria-hidden="true"><CheckMark /></span>
                   )}
                 </button>
               </div>
@@ -481,27 +625,20 @@ export function ListingFlow({
                       onChange={(event) => updateDraft({ otherCity: event.target.value })}
                     />
                   </label>
-                  <label className="m-lf-field">
-                    State
-                    <select
+                  <div className="m-lf-field">
+                    <label htmlFor="m-lf-other-state">State</label>
+                    <CustomSelect
+                      id="m-lf-other-state"
+                      ariaLabel="State"
                       value={draft.otherState}
-                      onChange={(event) => updateDraft({ otherState: event.target.value })}
-                    >
-                      <option value="">Select state</option>
-                      {NIGERIAN_STATES.map((state) => (
-                        <option key={state} value={state}>
-                          {state}
-                        </option>
-                      ))}
-                    </select>
-                  </label>
+                      onChange={(otherState) => updateDraft({ otherState })}
+                      placeholder="Select state"
+                      options={NIGERIAN_STATES.map((state) => ({ value: state, label: state }))}
+                    />
+                  </div>
                 </div>
               )}
-            </>
-          )}
 
-          {step === 2 && (
-            <>
               <section className="m-lf-section">
                 <h2>Property category</h2>
                 <div className="m-lf-option-grid" role="group" aria-label="Property category">
@@ -524,11 +661,8 @@ export function ListingFlow({
                         }
                       >
                         <strong>{option.label}</strong>
-                        {selected && (
-                          <span className="m-lf-choice-check" aria-hidden="true">
-                            <CheckMark />
-                          </span>
-                        )}
+                        <small>{option.description}</small>
+                        {selected && <span className="m-lf-choice-check" aria-hidden="true"><CheckMark /></span>}
                       </button>
                     );
                   })}
@@ -550,80 +684,75 @@ export function ListingFlow({
                         onClick={() => updateDraft({ adType: option.value as ListingAdType })}
                       >
                         <strong>{option.label}</strong>
-                        {selected && (
-                          <span className="m-lf-choice-check" aria-hidden="true">
-                            <CheckMark />
-                          </span>
-                        )}
+                        {selected && <span className="m-lf-choice-check" aria-hidden="true"><CheckMark /></span>}
                       </button>
                     );
                   })}
                 </div>
               </section>
+
+              <section className="m-lf-section">
+                <h2>Location &amp; map pin</h2>
+                <LocationPicker
+                  address={draft.exactAddress}
+                  latitude={draft.latitude}
+                  longitude={draft.longitude}
+                  areaHint={[draft.area, resolveCityName(draft), resolveStateName(draft)].filter(Boolean).join(", ")}
+                  onAddressChange={(exactAddress) => updateDraft({ exactAddress })}
+                  onCoordinatesChange={(latitude, longitude) => updateDraft({ latitude, longitude })}
+                />
+              </section>
             </>
           )}
 
-          {step === 3 && (
+          {step === 2 && (
             <>
               <div className="m-lf-field-grid">
-                <label className="m-lf-field">
-                  Home type
-                  <select
+                <div className="m-lf-field">
+                  <label htmlFor="m-lf-home-type">Home type</label>
+                  <CustomSelect
+                    id="m-lf-home-type"
+                    ariaLabel="Home type"
                     value={draft.homeType}
-                    onChange={(event) => updateDraft({ homeType: event.target.value })}
-                  >
-                    <option value="">Select</option>
-                    {homes.map((option) => (
-                      <option key={option.value} value={option.value}>
-                        {option.label}
-                      </option>
-                    ))}
-                  </select>
-                </label>
-                <label className="m-lf-field">
-                  Bedrooms
-                  <select
+                    onChange={(homeType) => updateDraft({ homeType })}
+                    placeholder="Select home type"
+                    options={homes.map((option) => ({ value: option.value, label: option.label }))}
+                  />
+                </div>
+                <div className="m-lf-field">
+                  <label htmlFor="m-lf-bhk">Bedrooms</label>
+                  <CustomSelect
+                    id="m-lf-bhk"
+                    ariaLabel="Bedrooms"
                     value={draft.bhk}
-                    onChange={(event) => updateDraft({ bhk: event.target.value })}
-                  >
-                    <option value="">Select</option>
-                    {BHK_OPTIONS.map((option) => (
-                      <option key={option.value} value={option.value}>
-                        {option.label}
-                      </option>
-                    ))}
-                  </select>
-                </label>
-                <label className="m-lf-field">
-                  Bathrooms
-                  <select
+                    onChange={(bhk) => updateDraft({ bhk })}
+                    placeholder="Select bedrooms"
+                    options={BHK_OPTIONS.map((option) => ({ value: option.value, label: option.label }))}
+                  />
+                </div>
+                <div className="m-lf-field">
+                  <label htmlFor="m-lf-bathrooms">Bathrooms</label>
+                  <CustomSelect
+                    id="m-lf-bathrooms"
+                    ariaLabel="Bathrooms"
                     value={draft.bathrooms}
-                    onChange={(event) => updateDraft({ bathrooms: event.target.value })}
-                  >
-                    <option value="">Select</option>
-                    {ROOM_COUNT_OPTIONS.map((option) => (
-                      <option key={option.value} value={option.value}>
-                        {option.label}
-                      </option>
-                    ))}
-                  </select>
-                </label>
-                <label className="m-lf-field">
-                  Toilets
-                  <select
+                    onChange={(bathrooms) => updateDraft({ bathrooms })}
+                    placeholder="Select bathrooms"
+                    options={ROOM_COUNT_OPTIONS.map((option) => ({ value: option.value, label: option.label }))}
+                  />
+                </div>
+                <div className="m-lf-field">
+                  <label htmlFor="m-lf-toilets">Toilets</label>
+                  <CustomSelect
+                    id="m-lf-toilets"
+                    ariaLabel="Toilets"
                     value={draft.toilets}
-                    onChange={(event) => updateDraft({ toilets: event.target.value })}
-                  >
-                    <option value="">Select</option>
-                    {ROOM_COUNT_OPTIONS.map((option) => (
-                      <option key={option.value} value={option.value}>
-                        {option.label}
-                      </option>
-                    ))}
-                  </select>
-                </label>
+                    onChange={(toilets) => updateDraft({ toilets })}
+                    placeholder="Select toilets"
+                    options={ROOM_COUNT_OPTIONS.map((option) => ({ value: option.value, label: option.label }))}
+                  />
+                </div>
               </div>
-
               <div className="m-lf-field-grid">
                 <label className="m-lf-field">
                   Property name <span>Optional</span>
@@ -636,50 +765,13 @@ export function ListingFlow({
                   />
                 </label>
                 <label className="m-lf-field">
-                  Area <span>Optional</span>
+                  Area / neighbourhood <span>Public</span>
                   <input
                     type="text"
                     value={draft.area}
                     maxLength={100}
                     placeholder="e.g. Lekki Phase 1"
                     onChange={(event) => updateDraft({ area: event.target.value })}
-                  />
-                </label>
-                <label className="m-lf-field m-lf-field-wide">
-                  Exact address <span>Private</span>
-                  <input
-                    type="text"
-                    value={draft.exactAddress}
-                    maxLength={200}
-                    placeholder="Street and building number"
-                    autoComplete="street-address"
-                    onChange={(event) => updateDraft({ exactAddress: event.target.value })}
-                  />
-                </label>
-                <label className="m-lf-field">
-                  {purposeForDraft(draft) === "rent" ? "Rent (₦)" : "Sale price (₦)"}
-                  <input
-                    type="text"
-                    inputMode="numeric"
-                    autoComplete="off"
-                    value={formatNairaInput(draft.expectedRent)}
-                    placeholder="2,500,000"
-                    onChange={(event) =>
-                      updateDraft({ expectedRent: digitsOnly(event.target.value) })
-                    }
-                  />
-                </label>
-                <label className="m-lf-field">
-                  Maintenance (₦) <span>Optional</span>
-                  <input
-                    type="text"
-                    inputMode="numeric"
-                    autoComplete="off"
-                    value={formatNairaInput(draft.maintenance)}
-                    placeholder="0"
-                    onChange={(event) =>
-                      updateDraft({ maintenance: digitsOnly(event.target.value) })
-                    }
                   />
                 </label>
                 <label className="m-lf-field m-lf-field-wide">
@@ -693,9 +785,179 @@ export function ListingFlow({
                   />
                 </label>
               </div>
+              <p className="m-lf-hint">Exact address and map pin stay private. Identity verification and property authorization are reviewed separately.</p>
+            </>
+          )}
+
+          {step === 3 && (
+            <>
+              <div className="m-lf-field-grid">
+                <label className="m-lf-field">
+                  {purposeForDraft(draft) === "rent" ? "Expected rent (₦)" : "Sale price (₦)"}
+                  <input
+                    type="text"
+                    inputMode="numeric"
+                    autoComplete="off"
+                    value={formatNairaInput(draft.expectedRent)}
+                    placeholder="2,500,000"
+                    onChange={(event) => updateDraft({ expectedRent: digitsOnly(event.target.value) })}
+                  />
+                </label>
+                <label className="m-lf-field">
+                  Maintenance (₦) <span>Optional</span>
+                  <input
+                    type="text"
+                    inputMode="numeric"
+                    autoComplete="off"
+                    value={formatNairaInput(draft.maintenance)}
+                    placeholder="0"
+                    onChange={(event) => updateDraft({ maintenance: digitsOnly(event.target.value) })}
+                  />
+                </label>
+              </div>
+
+              <section className="m-lf-section m-lf-fees">
+                <div className="m-lf-section-head">
+                  <div>
+                    <h2>Additional Property Fees</h2>
+                    <p className="m-lf-hint">Property fees such as agency, legal, caution or estate fees. These are not TrueStay platform fees.</p>
+                  </div>
+                  <button
+                    type="button"
+                    className="m-lf-secondary"
+                    onClick={addFee}
+                    disabled={publishing || draft.additionalFees.length >= MAX_ADDITIONAL_FEES}
+                  >
+                    + Add fee
+                  </button>
+                </div>
+                {draft.additionalFees.length === 0 && (
+                  <p className="m-lf-hint">No additional property fees added.</p>
+                )}
+                {draft.additionalFees.map((fee, index) => (
+                  <div className="m-lf-fee-card" key={fee.id}>
+                    <div className="m-lf-fee-head">
+                      <strong>Fee {index + 1}</strong>
+                      <button
+                        type="button"
+                        className="m-lf-photo-remove"
+                        aria-label={`Remove fee ${index + 1}`}
+                        onClick={() => removeFee(fee.id)}
+                        disabled={publishing}
+                      >
+                        ×
+                      </button>
+                    </div>
+                    <div className="m-lf-field-grid">
+                      <div className="m-lf-field">
+                        <label htmlFor={`m-lf-fee-type-${fee.id}`}>Fee type</label>
+                        <CustomSelect
+                          id={`m-lf-fee-type-${fee.id}`}
+                          ariaLabel={`Fee ${index + 1} type`}
+                          value={fee.type}
+                          onChange={(value) => updateFee(fee.id, { type: value as AdditionalFeeDraft["type"] })}
+                          options={ADDITIONAL_FEE_TYPES.map((option) => ({ value: option.value, label: option.label }))}
+                        />
+                      </div>
+                      {fee.type === "other" && (
+                        <label className="m-lf-field">
+                          Custom fee name
+                          <input
+                            type="text"
+                            value={fee.customLabel}
+                            maxLength={80}
+                            placeholder="e.g. Refuse levy"
+                            onChange={(event) => updateFee(fee.id, { customLabel: event.target.value })}
+                          />
+                        </label>
+                      )}
+                      <div className="m-lf-field">
+                        <label htmlFor={`m-lf-fee-basis-${fee.id}`}>Amount or percentage</label>
+                        <CustomSelect
+                          id={`m-lf-fee-basis-${fee.id}`}
+                          ariaLabel={`Fee ${index + 1} basis`}
+                          value={fee.basis}
+                          onChange={(value) => updateFee(fee.id, { basis: value as AdditionalFeeDraft["basis"], amount: "" })}
+                          options={ADDITIONAL_FEE_BASES.map((option) => ({ value: option.value, label: option.label }))}
+                        />
+                      </div>
+                      <label className="m-lf-field">
+                        {fee.basis === "percentage" ? "Percentage (%)" : "Amount (₦)"}
+                        <input
+                          type="text"
+                          inputMode={fee.basis === "percentage" ? "decimal" : "numeric"}
+                          value={fee.basis === "fixed" ? formatNairaInput(fee.amount) : fee.amount}
+                          placeholder={fee.basis === "percentage" ? "10" : "100,000"}
+                          onChange={(event) =>
+                            updateFee(fee.id, {
+                              amount:
+                                fee.basis === "fixed"
+                                  ? digitsOnly(event.target.value)
+                                  : event.target.value.replace(/[^\d.]/g, ""),
+                            })
+                          }
+                        />
+                      </label>
+                      <div className="m-lf-field">
+                        <label htmlFor={`m-lf-fee-frequency-${fee.id}`}>Frequency / basis</label>
+                        <CustomSelect
+                          id={`m-lf-fee-frequency-${fee.id}`}
+                          ariaLabel={`Fee ${index + 1} frequency`}
+                          value={fee.frequency}
+                          onChange={(value) => updateFee(fee.id, { frequency: value as AdditionalFeeDraft["frequency"] })}
+                          options={ADDITIONAL_FEE_FREQUENCIES.map((option) => ({ value: option.value, label: option.label }))}
+                        />
+                      </div>
+                      <label className="m-lf-field">
+                        Description <span>Optional</span>
+                        <input
+                          type="text"
+                          value={fee.description}
+                          maxLength={240}
+                          placeholder="Conditions or details"
+                          onChange={(event) => updateFee(fee.id, { description: event.target.value })}
+                        />
+                      </label>
+                    </div>
+                    <p className="m-lf-hint">
+                      {fee.amount.trim() ? `Preview: ${additionalFeeDisplay(fee)}` : "Enter an amount or percentage."}
+                    </p>
+                  </div>
+                ))}
+              </section>
 
               <section className="m-lf-section">
-                <h2>Amenities</h2>
+                <h2>Financial breakdown</h2>
+                <dl className="m-lf-summary">
+                  <div>
+                    <dt>{purposeForDraft(draft) === "rent" ? "Main price / rent" : "Sale price"}</dt>
+                    <dd>{breakdown.priceMinor !== null ? formatMinorUnits(breakdown.priceMinor) : "Not entered"}</dd>
+                  </div>
+                  {breakdown.maintenanceFeeMinor !== null && (
+                    <div><dt>Maintenance</dt><dd>{formatMinorUnits(breakdown.maintenanceFeeMinor)}</dd></div>
+                  )}
+                  {breakdown.lines.map((line) => (
+                    <div key={line.id}>
+                      <dt>{line.label} · {line.display}</dt>
+                      <dd>{line.amountMinor !== null ? formatMinorUnits(line.amountMinor) : "Needs valid amount"}</dd>
+                    </div>
+                  ))}
+                  {draft.additionalFees.length > 0 && (
+                    <div>
+                      <dt>Additional property fees total</dt>
+                      <dd>{formatMinorUnits(breakdown.additionalFeesTotalMinor)}</dd>
+                    </div>
+                  )}
+                </dl>
+                <p className="m-lf-hint">Integer minor units are used for all totals. Percentage fees are calculated against the main price and rounded down to the nearest kobo.</p>
+              </section>
+            </>
+          )}
+
+          {step === 4 && (
+            <>
+              <section className="m-lf-section">
+                <h2>Power, water, internet &amp; property amenities</h2>
                 {AMENITY_GROUPS.map((group) => (
                   <div className="m-lf-amenity-group" key={group.label}>
                     <p>{group.label}</p>
@@ -723,23 +985,20 @@ export function ListingFlow({
                     </div>
                   </div>
                 ))}
+                <p className="m-lf-hint">Choose only the services and features available at this property.</p>
               </section>
             </>
           )}
 
-          {step === 4 && (
+          {step === 5 && (
             <>
-              <p className="m-lf-hint">
-                {mediaCount}/{MEDIA_SLOT_COUNT} photos · at least 1 to publish
-              </p>
+              <p className="m-lf-hint">{mediaCount}/{MEDIA_SLOT_COUNT} photos · at least 1 to publish</p>
               <div className="m-lf-photo-grid">
                 {media.map((item, index) => {
                   const label = index === 0 ? "Cover photo" : `Photo ${index + 1}`;
                   return (
                     <div
-                      className={`m-lf-photo ${item ? "has-image" : ""} ${
-                        slotErrors[index] || item?.status === "error" ? "has-error" : ""
-                      }`}
+                      className={`m-lf-photo ${item ? "has-image" : ""} ${slotErrors[index] || item?.status === "error" ? "has-error" : ""}`}
                       key={index}
                     >
                       {item ? (
@@ -747,9 +1006,7 @@ export function ListingFlow({
                           <img src={item.url} alt={`${label}: ${item.name}`} />
                           {index === 0 && <span className="m-lf-cover">Cover</span>}
                           {item.status === "uploading" && (
-                            <span className="m-lf-photo-progress" role="status">
-                              {item.progress}%
-                            </span>
+                            <span className="m-lf-photo-progress" role="status">{item.progress}%</span>
                           )}
                           <label className="m-lf-photo-replace">
                             <input
@@ -783,101 +1040,88 @@ export function ListingFlow({
                         </label>
                       )}
                       {(slotErrors[index] || item?.error) && (
-                        <p className="m-lf-photo-error" role="alert">
-                          {slotErrors[index] || item?.error}
-                        </p>
+                        <p className="m-lf-photo-error" role="alert">{slotErrors[index] || item?.error}</p>
                       )}
                     </div>
                   );
                 })}
               </div>
-            </>
-          )}
 
-          {step === 5 && (
-            <>
               <dl className="m-lf-summary">
+                <div><dt>Location</dt><dd>{[resolveCityName(draft), resolveStateName(draft)].filter(Boolean).join(", ")}</dd></div>
+                <div><dt>Type</dt><dd>{categoryLabel(draft.propertyCategory)} · {adTypeLabelLocal(draft)}</dd></div>
+                <div><dt>Home</dt><dd>{homeTypeLabelLocal(draft.homeType)} · {bhkLabel(draft.bhk)}</dd></div>
+                <div><dt>{purposeForDraft(draft) === "rent" ? "Rent" : "Price"}</dt><dd>{formatNaira(draft.expectedRent)}</dd></div>
+                {draft.maintenance && <div><dt>Maintenance</dt><dd>{formatNaira(draft.maintenance)}</dd></div>}
+                <div><dt>Owner</dt><dd>{draft.ownerName.trim() || "Property owner"}</dd></div>
                 <div>
-                  <dt>Location</dt>
+                  <dt>Additional property fees</dt>
                   <dd>
-                    {[resolveCityName(draft), resolveStateName(draft)].filter(Boolean).join(", ")}
-                  </dd>
-                </div>
-                <div>
-                  <dt>Type</dt>
-                  <dd>
-                    {categoryLabel(draft.propertyCategory)} · {adTypeLabel(draft.adType)}
-                  </dd>
-                </div>
-                <div>
-                  <dt>Home</dt>
-                  <dd>
-                    {homeTypeLabel(draft.homeType)} · {bhkLabel(draft.bhk)}
-                  </dd>
-                </div>
-                <div>
-                  <dt>{purposeForDraft(draft) === "rent" ? "Rent" : "Price"}</dt>
-                  <dd>{formatNaira(draft.expectedRent)}</dd>
-                </div>
-                {draft.maintenance && (
-                  <div>
-                    <dt>Maintenance</dt>
-                    <dd>{formatNaira(draft.maintenance)}</dd>
-                  </div>
-                )}
-                <div>
-                  <dt>Owner</dt>
-                  <dd>{draft.ownerName.trim() || "Property owner"}</dd>
-                </div>
-                <div>
-                  <dt>Photos</dt>
-                  <dd>
-                    {mediaCount} of {MEDIA_SLOT_COUNT}
+                    {draft.additionalFees.length
+                      ? draft.additionalFees.map((fee) => `${fee.customLabel || fee.type}: ${additionalFeeDisplay(fee)}`).join("; ")
+                      : "None added"}
                   </dd>
                 </div>
                 <div>
                   <dt>Amenities</dt>
-                  <dd>
-                    {draft.amenities.length
-                      ? draft.amenities.map(amenityLabel).join(", ")
-                      : "None selected"}
-                  </dd>
+                  <dd>{draft.amenities.length ? draft.amenities.map(amenityLabel).join(", ") : "None selected"}</dd>
                 </div>
+                <div><dt>Photos</dt><dd>{mediaCount} of {MEDIA_SLOT_COUNT}</dd></div>
               </dl>
 
               {mediaCount > 0 && (
                 <div className="m-lf-review-photos" aria-label="Listing photos">
                   {media.map((item, index) =>
-                    item ? (
-                      <img
-                        key={index}
-                        src={item.url}
-                        alt={`Property photo ${index + 1}: ${item.name}`}
-                      />
-                    ) : null,
+                    item ? <img key={index} src={item.url} alt={`Property photo ${index + 1}: ${item.name}`} /> : null,
                   )}
                 </div>
+              )}
+
+              <label className="m-lf-declaration">
+                <input
+                  type="checkbox"
+                  checked={draft.declarationAccepted}
+                  disabled={publishing}
+                  onChange={(event) => updateDraft({ declarationAccepted: event.target.checked })}
+                />
+                <span>
+                  <strong>Publication declaration (required to publish)</strong>
+                  {LISTING_DECLARATION_TEXT}
+                </span>
+              </label>
+              <p className="m-lf-hint">
+                Saving a draft does not require this declaration. Publishing records your account,
+                property, declaration version and timestamp, and does not verify property authorization.
+              </p>
+
+              {summaryError && (
+                <div className="m-lf-error" role="alert">{summaryError}</div>
               )}
             </>
           )}
 
           {error && (
-            <p className="m-lf-error" role="alert">
-              {error}
-            </p>
+            <div className="m-lf-error" role="alert">
+              <span>{error}</span>
+              {lastSaveAction && (
+                <button
+                  type="button"
+                  className="m-lf-secondary"
+                  disabled={publishing}
+                  onClick={() => void saveListing(lastSaveAction === "publish")}
+                >
+                  Retry
+                </button>
+              )}
+            </div>
           )}
         </div>
       </div>
 
       <footer className="m-lf-footer">
         {step < 5 ? (
-          <button
-            type="button"
-            className="m-lf-primary"
-            onClick={goNext}
-            disabled={publishing}
-          >
-            {step === 4 ? "Review listing" : "Continue"}
+          <button type="button" className="m-lf-primary" onClick={goNext} disabled={publishing}>
+            Continue
           </button>
         ) : (
           <>
@@ -887,7 +1131,7 @@ export function ListingFlow({
               onClick={() => void saveListing(false)}
               disabled={publishing}
             >
-              {saving === "draft" ? "Saving…" : "Save draft"}
+              {saving === "draft" ? <><Spinner /> Saving draft...</> : "Save draft"}
             </button>
             <button
               type="button"
@@ -895,11 +1139,19 @@ export function ListingFlow({
               onClick={() => void saveListing(true)}
               disabled={publishing}
             >
-              {saving === "publish" ? "Publishing…" : "Publish now"}
+              {saving === "publish" ? <><Spinner /> Publishing your property...</> : "Publish now"}
             </button>
           </>
         )}
       </footer>
     </main>
   );
+}
+
+function adTypeLabelLocal(draft: ListingDraft): string {
+  return AD_TYPE_OPTIONS.find((option) => option.value === draft.adType)?.label ?? "";
+}
+
+function homeTypeLabelLocal(value: string): string {
+  return HOME_TYPE_OPTIONS.find((option) => option.value === value)?.label ?? "";
 }

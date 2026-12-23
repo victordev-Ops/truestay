@@ -1,7 +1,9 @@
-import type { PublicProperty } from "@truestay/data-access";
+import { useEffect, useState } from "react";
+import type { PublicProperty, PublicPropertyAmenity } from "@truestay/data-access";
 import {
   BuildingIcon,
   CheckShieldIcon,
+  CloseIcon,
   HeartIcon,
   MapPinIcon,
 } from "./icons";
@@ -16,25 +18,109 @@ export function formatPropertyPrice(property: PublicProperty): string {
   }).format(Number(property.price_minor) / 100);
 }
 
+function PublicLocationDialog({
+  property,
+  onClose,
+}: {
+  property: PublicProperty;
+  onClose: () => void;
+}) {
+  const publicMapQuery =
+    [property.area, property.city, property.state, "Nigeria"].filter(Boolean).join(", ") ||
+    "Nigeria";
+  const publicMapSrc = `https://www.google.com/maps?q=${encodeURIComponent(publicMapQuery)}&z=12&output=embed`;
+
+  useEffect(() => {
+    function onKeyDown(event: KeyboardEvent) {
+      if (event.key === "Escape") onClose();
+    }
+    document.addEventListener("keydown", onKeyDown);
+    return () => document.removeEventListener("keydown", onKeyDown);
+  }, [onClose]);
+
+  return (
+    <div
+      className="hp-location-modal"
+      role="dialog"
+      aria-modal="true"
+      aria-label={`Actual location for ${property.title}`}
+      onClick={(event) => {
+        if (event.target === event.currentTarget) onClose();
+      }}
+    >
+      <div className="hp-location-modal-card">
+        <div className="hp-location-modal-head">
+          <div>
+            <p className="hp-eyebrow">GENERAL LOCATION</p>
+            <h4>{property.title}</h4>
+          </div>
+          <button
+            type="button"
+            className="icon-button"
+            aria-label="Close location preview"
+            onClick={onClose}
+          >
+            <CloseIcon width={18} height={18} />
+          </button>
+        </div>
+        <div className="hp-location-modal-map">
+          <iframe
+            title={`Map of the general area for ${property.title}`}
+            src={publicMapSrc}
+            loading="lazy"
+            referrerPolicy="no-referrer-when-downgrade"
+          />
+        </div>
+        <dl className="hp-location-facts">
+          <div>
+            <dt>General location</dt>
+            <dd>{property.area || property.city || property.state || "Location available on request"}</dd>
+          </div>
+          <div>
+            <dt>Area</dt>
+            <dd>{property.area || "Not specified"}</dd>
+          </div>
+          <div>
+            <dt>City</dt>
+            <dd>{property.city || "Not specified"}</dd>
+          </div>
+          <div>
+            <dt>State</dt>
+            <dd>{property.state || "Not specified"}</dd>
+          </div>
+        </dl>
+        <p className="hp-location-note">
+          This preview shows only the public area, city and state. The exact property address,
+          coordinates and contact details stay private.
+        </p>
+      </div>
+    </div>
+  );
+}
+
 export function HomePropertyCard({
   property,
   saved,
   onToggleSave,
   imageUrl,
+  amenities = [],
   onNavigate,
 }: {
   property: PublicProperty;
   saved: boolean;
   onToggleSave: (id: string) => void;
   imageUrl?: string;
+  amenities?: PublicPropertyAmenity[];
   onNavigate: NavigationHandler;
 }) {
+  const [locationOpen, setLocationOpen] = useState(false);
   const location =
     [property.area, property.city, property.state].filter(Boolean).join(", ") ||
     "Location available on request";
   const verified = property.authorization_status === "verified";
   const title = property.title;
   const category = property.property_type.replaceAll("_", " ");
+  const visibleAmenities = amenities.slice(0, 3);
 
   return (
     <article className="hp-property-card">
@@ -72,9 +158,32 @@ export function HomePropertyCard({
             <span>{property.purpose === "rent" ? " / rent" : " / sale"}</span>
           </p>
           <p className="hp-property-meta">
-            {property.bedrooms ?? "—"} beds · {property.bathrooms ?? "—"} baths
+            {property.bedrooms ?? "—"} beds · {property.bathrooms ?? "—"} baths ·{" "}
+            {property.property_type.replaceAll("_", " ")}
+          </p>
+          {visibleAmenities.length > 0 && (
+            <p className="hp-property-amenities">
+              {visibleAmenities.map((amenity) => amenity.name).join(" · ")}
+              {amenities.length > visibleAmenities.length
+                ? ` +${amenities.length - visibleAmenities.length}`
+                : ""}
+            </p>
+          )}
+          <p className="hp-property-status">
+            <CheckShieldIcon width={12} height={12} />
+            {verified ? "Authorization verified" : "Authorization not verified"}
           </p>
         </div>
+      </button>
+
+      <button
+        type="button"
+        className="hp-location-action"
+        aria-haspopup="dialog"
+        onClick={() => setLocationOpen(true)}
+      >
+        <MapPinIcon width={13} height={13} />
+        Review actual location
       </button>
 
       <button
@@ -87,6 +196,10 @@ export function HomePropertyCard({
       >
         <HeartIcon width={17} height={17} />
       </button>
+
+      {locationOpen && (
+        <PublicLocationDialog property={property} onClose={() => setLocationOpen(false)} />
+      )}
     </article>
   );
 }
@@ -95,16 +208,21 @@ export function PropertyCard({
   property,
   compact = false,
   imageUrl,
+  amenities = [],
   onNavigate,
 }: {
   property: PublicProperty;
   compact?: boolean;
   imageUrl?: string;
+  amenities?: PublicPropertyAmenity[];
   onNavigate: NavigationHandler;
 }) {
+  const [locationOpen, setLocationOpen] = useState(false);
   const location =
     [property.area, property.city, property.state].filter(Boolean).join(", ") ||
     "Location available on request";
+  const verified = property.authorization_status === "verified";
+  const visibleAmenities = amenities.slice(0, 3);
 
   return (
     <article className={`property-card ${compact ? "property-card-compact" : ""}`}>
@@ -142,14 +260,32 @@ export function PropertyCard({
             {property.bedrooms ?? "—"} beds · {property.bathrooms ?? "—"} baths ·{" "}
             {property.property_type.replaceAll("_", " ")}
           </p>
+          {visibleAmenities.length > 0 && (
+            <p className="hp-property-amenities">
+              {visibleAmenities.map((amenity) => amenity.name).join(" · ")}
+              {amenities.length > visibleAmenities.length
+                ? ` +${amenities.length - visibleAmenities.length}`
+                : ""}
+            </p>
+          )}
           <span className="verification-label">
             <CheckShieldIcon width={14} height={14} />
-            {property.authorization_status === "verified"
-              ? "Authorization verified"
-              : "Authorization not verified"}
+            {verified ? "Authorization verified" : "Authorization not verified"}
           </span>
         </div>
       </button>
+      <button
+        type="button"
+        className="hp-location-action property-location-action"
+        aria-haspopup="dialog"
+        onClick={() => setLocationOpen(true)}
+      >
+        <MapPinIcon width={13} height={13} />
+        Review actual location
+      </button>
+      {locationOpen && (
+        <PublicLocationDialog property={property} onClose={() => setLocationOpen(false)} />
+      )}
     </article>
   );
 }

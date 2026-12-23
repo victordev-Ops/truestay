@@ -45,7 +45,6 @@ import { HomeView } from "./HomeView";
 import { ServiceCategoryView, ServicesView } from "./ModuleViews";
 import { PropertiesView } from "./PropertiesView";
 import { PropertyDetailView } from "./PropertyDetailView";
-import { SiteFooter } from "./SiteFooter";
 import { SiteHeader } from "./SiteHeader";
 import {
   type AccountScreenId,
@@ -1228,6 +1227,8 @@ export default function App() {
                 : "Your property draft is saved to your account.",
           });
         }}
+        onViewProperty={(slug) => navigate({ view: "property", slug })}
+        onGoWorkspace={() => navigate({ view: "dashboard" })}
       />
     );
   }
@@ -1391,7 +1392,6 @@ export default function App() {
 
       {renderMain()}
 
-      <SiteFooter onNavigate={navigate} />
       <BottomNav activeView={view} onNavigate={navigate} />
     </main>
   );

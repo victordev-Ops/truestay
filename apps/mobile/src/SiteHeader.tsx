@@ -1,7 +1,6 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import {
   ArrowRightIcon,
-  BellIcon,
   BuildingIcon,
   ChartIcon,
   ChevronRightIcon,
@@ -21,10 +20,10 @@ import {
   UserIcon,
   UserPlusIcon,
   UsersIcon,
-  WalletIcon,
   WrenchIcon,
 } from "./icons";
-import { roleCanManageProperties, roleDisplayName, roleWorkspaceInfo } from "@truestay/types";
+import { roleCanManageProperties, roleDisplayName } from "@truestay/types";
+import { SELF_SERVICE_ROLES } from "@truestay/types";
 import type { SelfServiceRole, UserRole } from "@truestay/types";
 import { destinationFromHref, type Destination } from "./navigation";
 import type { NavigationHandler } from "./discovery-feed";
@@ -163,7 +162,6 @@ export function SiteHeader({
   const signedIn = Boolean(user);
   const role = user?.role ?? null;
   const canManageProperties = roleCanManageProperties(role);
-  const workspace = roleWorkspaceInfo(role);
 
   const navGroups: NavGroup[] = [
     {
@@ -303,17 +301,6 @@ export function SiteHeader({
     <>
       <header className="site-header">
         <div className="site-header-inner">
-          <button
-            type="button"
-            className="icon-button menu-button"
-            aria-label="Open navigation menu"
-            aria-expanded={open}
-            aria-controls="site-drawer"
-            onClick={() => setOpen(true)}
-          >
-            <MenuIcon width={22} height={22} />
-          </button>
-
           <a
             className="brand-link"
             href="/"
@@ -388,161 +375,54 @@ export function SiteHeader({
 
           <div className="header-spacer" />
 
-          <div className="header-actions" aria-label="Account shortcuts">
-            <button
-              type="button"
-              className="icon-button"
-              aria-label="Bills and payments"
-              onClick={() => go({ view: "bills" })}
-            >
-              <WalletIcon width={21} height={21} />
-            </button>
-            <button
-              type="button"
-              className="icon-button"
-              aria-label="Account settings"
-              onClick={() => go({ view: "account" })}
-            >
-              <BellIcon width={21} height={21} />
-            </button>
-
+          <div className="header-actions" aria-label="Account and menu">
             {authStatus === "loading-session" || authStatus === "loading-profile" ? (
               <span className="mobile-status" role="status">
                 Loading account…
               </span>
             ) : authStatus === "profile-error" || authStatus === "auth-error" ? (
-              <>
-                <button type="button" className="header-cta" onClick={onRetry}>
-                  Retry
-                </button>
-                {user && (
-                  <button
-                    type="button"
-                    className="header-signin header-desktop-only"
-                    onClick={onSignOut}
-                    disabled={signingOut}
-                  >
-                    {signingOut ? "Signing out…" : "Sign out"}
-                  </button>
-                )}
-              </>
+              <button type="button" className="header-cta" onClick={onRetry}>
+                Retry
+              </button>
             ) : signedIn ? (
-              <>
-                <button
-                  type="button"
-                  className="header-avatar header-desktop-only"
-                  aria-label="Open your account"
-                  onClick={() => go({ view: "account" })}
-                >
-                  <span aria-hidden="true">{initialsFor(user?.name ?? "", user?.email)}</span>
-                </button>
-                {role !== "admin" && onSwitchRole && (
-                  <div className="header-role-switcher" ref={roleMenuRef}>
-                    <button
-                      type="button"
-                      className="icon-button header-role-trigger"
-                      aria-label="Switch account role"
-                      aria-haspopup="menu"
-                      aria-expanded={roleMenuOpen}
-                      onClick={() => {
-                        setRoleMenuOpen((value) => !value);
-                        setRoleMenuError("");
-                      }}
-                    >
-                      <span aria-hidden="true">⋮</span>
-                    </button>
-                    {roleMenuOpen && (
-                      <div className="header-role-menu" role="menu" aria-label="Switch role">
-                        <span className="header-role-menu-title">Switch workspace</span>
-                        {(["tenant", "agent", "landlord"] as SelfServiceRole[]).map((nextRole) => (
-                          <button
-                            type="button"
-                            role="menuitem"
-                            key={nextRole}
-                            className={`header-role-option ${role === nextRole ? "active" : ""}`}
-                            disabled={switchingRole !== null}
-                            onClick={() => void switchRole(nextRole)}
-                          >
-                            <span>{roleDisplayName(nextRole)}</span>
-                            {switchingRole === nextRole ? (
-                              <span className="header-role-option-state">Switching…</span>
-                            ) : role === nextRole ? (
-                              <span className="header-role-option-state">Current</span>
-                            ) : null}
-                          </button>
-                        ))}
-                        {roleMenuError && (
-                          <p className="header-role-menu-error" role="alert">
-                            {roleMenuError}
-                          </p>
-                        )}
-                        <button
-                          type="button"
-                          className="header-role-manage"
-                          onClick={() => {
-                            setRoleMenuOpen(false);
-                            go({ view: "account" });
-                          }}
-                        >
-                          Manage all roles
-                        </button>
-                      </div>
-                    )}
-                  </div>
-                )}
-                {accountRoleIsReady(role) && (
-                  <button
-                    type="button"
-                    className="header-cta header-post-cta header-desktop-only"
-                    onClick={() =>
-                      go(
-                        canManageProperties
-                          ? { view: "listing" }
-                          : { view: "dashboard" },
-                      )
-                    }
-                  >
-                    {canManageProperties && <PlusIcon width={15} height={15} />}
-                    <span>
-                      {canManageProperties
-                        ? role === "landlord"
-                          ? "Add unit"
-                          : "Post property"
-                        : workspace.primaryCtaLabel}
-                    </span>
-                  </button>
-                )}
-                {!accountRoleIsReady(role) && (
-                  <button
-                    type="button"
-                    className="header-cta header-post-cta header-desktop-only"
-                    onClick={() => go({ view: "onboarding" })}
-                  >
-                    Finish setup
-                  </button>
-                )}
-              </>
+              <button
+                type="button"
+                className="header-profile-link"
+                aria-label={`Open profile for ${user?.name ?? "TrueStay member"}${role ? `, active role ${roleDisplayName(role)}` : ""}`}
+                onClick={() => go({ view: "account" })}
+              >
+                <span className="header-avatar" aria-hidden="true">
+                  {initialsFor(user?.name ?? "", user?.email)}
+                </span>
+                <span className="header-profile-copy header-desktop-only">
+                  <strong>{user?.name}</strong>
+                  <span>
+                    {role ? roleDisplayName(role) : "Complete profile"}
+                  </span>
+                </span>
+              </button>
             ) : (
               authStatus === "unauthenticated" && (
-                <>
-                  <button
-                    type="button"
-                    className="header-signin header-desktop-only"
-                    onClick={() => go({ view: "login" })}
-                  >
-                    Sign in
-                  </button>
-                  <button
-                    type="button"
-                    className="header-cta header-post-cta header-desktop-only"
-                    onClick={() => go({ view: "listing" })}
-                  >
-                    <PlusIcon width={15} height={15} />
-                    <span>Post property</span>
-                  </button>
-                </>
+                <button
+                  type="button"
+                  className="header-signin"
+                  onClick={() => go({ view: "login" })}
+                >
+                  Sign in
+                </button>
               )
             )}
+
+            <button
+              type="button"
+              className="icon-button menu-button"
+              aria-label="Open navigation menu"
+              aria-expanded={open}
+              aria-controls="site-drawer"
+              onClick={() => setOpen(true)}
+            >
+              <MenuIcon width={22} height={22} />
+            </button>
           </div>
         </div>
       </header>
@@ -603,6 +483,62 @@ export function SiteHeader({
                 <span>Complete your profile</span>
               )}
             </span>
+            {role !== "admin" && onSwitchRole ? (
+              <div className="drawer-role-switcher" ref={roleMenuRef}>
+                <button
+                  type="button"
+                  className="icon-button drawer-role-trigger"
+                  aria-label="Switch active role"
+                  aria-haspopup="menu"
+                  aria-expanded={roleMenuOpen}
+                  onClick={() => {
+                    setRoleMenuOpen((value) => !value);
+                    setRoleMenuError("");
+                  }}
+                >
+                  <span aria-hidden="true">⋮</span>
+                </button>
+                {roleMenuOpen && (
+                  <div className="header-role-menu drawer-role-menu" role="menu" aria-label="Switch active role">
+                    <span className="header-role-menu-title">Switch active role</span>
+                    {SELF_SERVICE_ROLES.map((nextRole) => (
+                      <button
+                        type="button"
+                        role="menuitem"
+                        key={nextRole}
+                        className={`header-role-option ${role === nextRole ? "active" : ""}`}
+                        disabled={switchingRole !== null}
+                        onClick={() => void switchRole(nextRole)}
+                      >
+                        <span>{roleDisplayName(nextRole)}</span>
+                        {switchingRole === nextRole ? (
+                          <span className="header-role-option-state">Switching…</span>
+                        ) : role === nextRole ? (
+                          <span className="header-role-option-state">Current</span>
+                        ) : null}
+                      </button>
+                    ))}
+                    {roleMenuError && (
+                      <p className="header-role-menu-error" role="alert">
+                        {roleMenuError}
+                      </p>
+                    )}
+                    <button
+                      type="button"
+                      className="header-role-manage"
+                      onClick={() => {
+                        setRoleMenuOpen(false);
+                        go({ view: "account" });
+                      }}
+                    >
+                      Manage all roles
+                    </button>
+                  </div>
+                )}
+              </div>
+            ) : (
+              role === "admin" && <span className="drawer-role-protected">Protected</span>
+            )}
           </div>
         ) : (
           <div className="drawer-guest">
@@ -708,6 +644,3 @@ export function SiteHeader({
   );
 }
 
-function accountRoleIsReady(role: UserRole | null): boolean {
-  return role !== null;
-}
