@@ -3,73 +3,87 @@
 import { useEffect, useRef, useState } from "react";
 
 type Coordinates = { lat: number; lng: number };
-type GoogleLatLng = { lat(): number; lng(): number };
-type GooglePlace = {
-  formatted_address?: string;
-  geometry?: { location?: GoogleLatLng };
+type LeafletLatLng = { lat: number; lng: number };
+type LeafletMarker = {
+  setLatLng(point: Coordinates): LeafletMarker;
+  on(event: string, callback: () => void): LeafletMarker;
+  getLatLng(): LeafletLatLng;
+  addTo(map: LeafletMap): LeafletMarker;
 };
-type GoogleMap = {
-  setCenter(position: Coordinates): void;
-  setZoom(zoom: number): void;
-  addListener(event: string, callback: (event: { latLng?: GoogleLatLng }) => void): unknown;
+type LeafletMap = {
+  setView(point: Coordinates, zoom: number): LeafletMap;
+  on(event: string, callback: (event: { latlng: LeafletLatLng }) => void): LeafletMap;
+  remove(): void;
+  invalidateSize(): void;
 };
-type GoogleMarker = {
-  setPosition(position: Coordinates): void;
-  addListener(event: string, callback: () => void): unknown;
-  getPosition(): GoogleLatLng | null;
+type LeafletApi = {
+  map(element: HTMLElement, options?: Record<string, unknown>): LeafletMap;
+  tileLayer(url: string, options: Record<string, unknown>): { addTo(map: LeafletMap): unknown };
+  marker(point: Coordinates, options?: Record<string, unknown>): LeafletMarker;
 };
-type GoogleAutocomplete = {
-  addListener(event: string, callback: () => void): unknown;
-  getPlace(): GooglePlace;
-};
-type MapsApi = {
-  maps: {
-    Map: new (element: HTMLElement, options: Record<string, unknown>) => GoogleMap;
-    Marker: new (options: Record<string, unknown>) => GoogleMarker;
-    places: {
-      Autocomplete: new (
-        input: HTMLInputElement,
-        options: Record<string, unknown>,
-      ) => GoogleAutocomplete;
-    };
-  };
-};
-
 declare global {
-  interface Window {
-    google?: MapsApi;
-  }
+  interface Window { L?: LeafletApi }
 }
 
-let mapsLoader: Promise<MapsApi> | null = null;
+const LEAFLET_CSS = "https://unpkg.com/leaflet@1.9.4/dist/leaflet.css";
+const LEAFLET_JS = "https://unpkg.com/leaflet@1.9.4/dist/leaflet.js";
+const OSM_TILES = "https://tile.openstreetmap.org/{z}/{x}/{y}.png";
 
-function loadGoogleMaps(apiKey: string): Promise<MapsApi> {
-  if (window.google?.maps) return Promise.resolve(window.google);
-  if (mapsLoader) return mapsLoader;
+let leafletLoader: Promise<LeafletApi> | null = null;
+function loadLeaflet(): Promise<LeafletApi> {
+  if (typeof window === "undefined") return Promise.reject(new Error("Map can only load in a browser."));
+  if (window.L) return Promise.resolve(window.L);
+  if (leafletLoader) return leafletLoader;
 
-  mapsLoader = new Promise<MapsApi>((resolve, reject) => {
-    const existing = document.getElementById("truestay-google-maps") as HTMLScriptElement | null;
+  leafletLoader = new Promise<LeafletApi>((resolve, reject) => {
+    if (!document.querySelector('link[data-truestay-leaflet="css"]')) {
+      const link = document.createElement("link");
+      link.rel = "stylesheet";
+      link.href = LEAFLET_CSS;
+      link.dataset.truestayLeaflet = "css";
+      document.head.appendChild(link);
+    }
+    const existing = document.querySelector<HTMLScriptElement>('script[data-truestay-leaflet="js"]');
     const script = existing ?? document.createElement("script");
-    const onLoad = () => {
-      if (window.google?.maps) resolve(window.google);
-      else reject(new Error("Google Maps did not finish loading."));
-    };
-    const onError = () => reject(new Error("Google Maps could not load. Check the API key and enabled APIs."));
+    const onLoad = () => window.L ? resolve(window.L) : reject(new Error("Leaflet loaded but its map API was not found."));
+    const onError = () => reject(new Error("Could not load the map library. Check your internet connection."));
     script.addEventListener("load", onLoad, { once: true });
     script.addEventListener("error", onError, { once: true });
     if (!existing) {
-      script.id = "truestay-google-maps";
+      script.src = LEAFLET_JS;
       script.async = true;
-      script.defer = true;
-      script.src = `https://maps.googleapis.com/maps/api/js?key=${encodeURIComponent(apiKey)}&libraries=places&v=weekly`;
+      script.dataset.truestayLeaflet = "js";
       document.head.appendChild(script);
     }
   }).catch((error: unknown) => {
-    mapsLoader = null;
+    leafletLoader = null;
     throw error;
   });
+  return leafletLoader;
+}
 
-  return mapsLoader!;
+function isInNigeria(point: Coordinates) {
+  return point.lat >= 4.2 && point.lat <= 13.9 && point.lng >= 2.6 && point.lng <= 14.8;
+}
+
+async function searchNigeriaAddress(query: string): Promise<{ address: string; point: Coordinates } | null> {
+  const params = new URLSearchParams({
+    q: query,
+    format: "jsonv2",
+    limit: "5",
+    countrycodes: "ng",
+    addressdetails: "1",
+  });
+  const response = await fetch(`https://nominatim.openstreetmap.org/search?${params.toString()}`, {
+    headers: { Accept: "application/json" },
+  });
+  if (!response.ok) throw new Error(`Address search failed (${response.status}). Please try again.`);
+  const results = await response.json() as Array<{ display_name: string; lat: string; lon: string }>;
+  const result = results.find((item) => isInNigeria({ lat: Number(item.lat), lng: Number(item.lon) }));
+  return result ? {
+    address: result.display_name,
+    point: { lat: Number(result.lat), lng: Number(result.lon) },
+  } : null;
 }
 
 export function PropertyLocationPicker({
@@ -85,14 +99,15 @@ export function PropertyLocationPicker({
   onAddressChange: (value: string) => void;
   onCoordinatesChange: (latitude: number | null, longitude: number | null) => void;
 }) {
-  const inputRef = useRef<HTMLInputElement | null>(null);
   const mapRef = useRef<HTMLDivElement | null>(null);
-  const mapInstance = useRef<GoogleMap | null>(null);
-  const markerInstance = useRef<GoogleMarker | null>(null);
+  const mapInstance = useRef<LeafletMap | null>(null);
+  const markerInstance = useRef<LeafletMarker | null>(null);
   const addressChangeRef = useRef(onAddressChange);
   const coordinatesChangeRef = useRef(onCoordinatesChange);
+  const lastSearchAt = useRef(0);
   const [mapStatus, setMapStatus] = useState("Loading map…");
   const [mapError, setMapError] = useState("");
+  const [searching, setSearching] = useState(false);
 
   useEffect(() => {
     addressChangeRef.current = onAddressChange;
@@ -100,79 +115,81 @@ export function PropertyLocationPicker({
   }, [onAddressChange, onCoordinatesChange]);
 
   useEffect(() => {
-    const apiKey = process.env.NEXT_PUBLIC_GOOGLE_MAPS_API_KEY;
-    if (!apiKey) {
-      setMapStatus("Map unavailable");
-      setMapError("Add NEXT_PUBLIC_GOOGLE_MAPS_API_KEY to your web environment to enable the interactive map. You can still enter the address manually.");
-      return;
-    }
-
     let active = true;
-    void loadGoogleMaps(apiKey)
-      .then((google) => {
-        if (!active || !mapRef.current || !inputRef.current) return;
-        const initial = latitude !== null && longitude !== null
-          ? { lat: latitude, lng: longitude }
-          : { lat: 9.082, lng: 8.6753 };
-        const map = new google.maps.Map(mapRef.current, {
-          center: initial,
-          zoom: latitude !== null && longitude !== null ? 16 : 6,
-          mapTypeControl: false,
-          streetViewControl: false,
-          fullscreenControl: true,
-          restriction: { latLngBounds: { north: 13.9, south: 4.2, west: 2.6, east: 14.8 }, strictBounds: false },
-        });
-        const marker = new google.maps.Marker({ map, position: initial, draggable: true });
-        marker.addListener("dragend", () => {
-          // The map pin remains the source of truth for the stored coordinates.
-          const position = marker.getPosition();
-          if (position) {
-            coordinatesChangeRef.current(position.lat(), position.lng());
-          }
-        });
-        mapInstance.current = map;
-        markerInstance.current = marker;
-
-        const applyPoint = (point: Coordinates) => {
-          marker.setPosition(point);
-          map.setCenter(point);
-          map.setZoom(16);
-          coordinatesChangeRef.current(point.lat, point.lng);
-        };
-        map.addListener("click", (event) => {
-          if (!event.latLng) return;
-          applyPoint({ lat: event.latLng.lat(), lng: event.latLng.lng() });
-        });
-
-        const autocomplete = new google.maps.places.Autocomplete(inputRef.current, {
-          componentRestrictions: { country: "ng" },
-          fields: ["formatted_address", "geometry"],
-          types: ["geocode"],
-        });
-        autocomplete.addListener("place_changed", () => {
-          const place = autocomplete.getPlace();
-          const location = place.geometry?.location;
-          if (place.formatted_address) addressChangeRef.current(place.formatted_address);
-          if (location) applyPoint({ lat: location.lat(), lng: location.lng() });
-        });
-
-        setMapStatus("Tap the map to place the property pin, or search for a Nigerian address above.");
-        setMapError("");
-      })
-      .catch((error: unknown) => {
-        if (!active) return;
-        setMapStatus("Map unavailable");
-        setMapError(error instanceof Error ? error.message : "Google Maps could not load.");
+    let createdMap: LeafletMap | null = null;
+    void loadLeaflet().then((L) => {
+      if (!active || !mapRef.current) return;
+      const initial = latitude !== null && longitude !== null
+        ? { lat: latitude, lng: longitude }
+        : { lat: 9.082, lng: 8.6753 };
+      const map = L.map(mapRef.current, { scrollWheelZoom: true }).setView(initial, latitude !== null ? 16 : 6);
+      createdMap = map;
+      L.tileLayer(OSM_TILES, {
+        maxZoom: 19,
+        attribution: '&copy; <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noreferrer">OpenStreetMap contributors</a>',
+      }).addTo(map);
+      const marker = L.marker(initial, { draggable: true }).addTo(map);
+      marker.on("dragend", () => {
+        const point = marker.getLatLng();
+        coordinatesChangeRef.current(point.lat, point.lng);
       });
-
+      map.on("click", (event) => {
+        marker.setLatLng(event.latlng);
+        coordinatesChangeRef.current(event.latlng.lat, event.latlng.lng);
+      });
+      mapInstance.current = map;
+      markerInstance.current = marker;
+      window.setTimeout(() => map.invalidateSize(), 100);
+      setMapStatus("Tap the map or drag the pin to the exact property location. Search an address above.");
+      setMapError("");
+    }).catch((error: unknown) => {
+      if (!active) return;
+      setMapStatus("Map unavailable");
+      setMapError(error instanceof Error ? error.message : "The map could not load.");
+    });
     return () => {
       active = false;
+      createdMap?.remove();
       mapInstance.current = null;
       markerInstance.current = null;
     };
-    // The map is initialized once; the initial pin is read at mount.
+    // The initial coordinates are intentionally read once when the picker mounts.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+
+  function applyPoint(point: Coordinates) {
+    markerInstance.current?.setLatLng(point);
+    mapInstance.current?.setView(point, 16);
+    coordinatesChangeRef.current(point.lat, point.lng);
+  }
+
+  async function searchAddress() {
+    const query = address.trim();
+    if (query.length < 3) {
+      setMapError("Enter at least 3 characters to search for an address.");
+      return;
+    }
+    if (Date.now() - lastSearchAt.current < 1100) {
+      setMapError("Please wait a moment before searching again.");
+      return;
+    }
+    lastSearchAt.current = Date.now();
+    setSearching(true);
+    setMapError("");
+    try {
+      const result = await searchNigeriaAddress(query);
+      if (!result) {
+        setMapError("No matching Nigerian address was found. Try a nearby landmark or place the pin manually.");
+        return;
+      }
+      addressChangeRef.current(result.address);
+      applyPoint(result.point);
+    } catch (error) {
+      setMapError(error instanceof Error ? error.message : "Address search failed.");
+    } finally {
+      setSearching(false);
+    }
+  }
 
   function useMyLocation() {
     if (!navigator.geolocation) {
@@ -182,16 +199,11 @@ export function PropertyLocationPicker({
     navigator.geolocation.getCurrentPosition(
       (position) => {
         const point = { lat: position.coords.latitude, lng: position.coords.longitude };
-        if (point.lat < 4.2 || point.lat > 13.9 || point.lng < 2.6 || point.lng > 14.8) {
-          setMapError("Your current location appears to be outside Nigeria. Search for the property address or move the map pin.");
+        if (!isInNigeria(point)) {
+          setMapError("Your current location appears to be outside Nigeria. Search for the property or move the pin.");
           return;
         }
-        if (mapInstance.current && markerInstance.current) {
-          markerInstance.current.setPosition(point);
-          mapInstance.current.setCenter(point);
-          mapInstance.current.setZoom(16);
-        }
-        coordinatesChangeRef.current(point.lat, point.lng);
+        applyPoint(point);
         setMapError("");
       },
       () => setMapError("We couldn't access your location. Check browser location permission."),
@@ -204,22 +216,25 @@ export function PropertyLocationPicker({
       <label className="lf-field lf-location-address">
         Exact property address
         <input
-          ref={inputRef}
           type="text"
           value={address}
           maxLength={500}
           placeholder="Search street, estate, neighbourhood, LGA or village in Nigeria"
           onChange={(event) => onAddressChange(event.target.value)}
+          onKeyDown={(event) => { if (event.key === "Enter") { event.preventDefault(); void searchAddress(); } }}
         />
-        <span className="lf-optional">Private address. Google autocomplete is restricted to Nigeria; manual entry remains available.</span>
+        <span className="lf-optional">Private address. Search uses OpenStreetMap's Nominatim service; manual entry is also available.</span>
       </label>
       <div className="lf-location-map-head">
         <span>{mapStatus}</span>
-        <button type="button" className="lf-location-current" onClick={useMyLocation}>
-          Use my location
-        </button>
+        <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+          <button type="button" className="lf-location-current" onClick={() => void searchAddress()} disabled={searching}>
+            {searching ? "Searching…" : "Search address"}
+          </button>
+          <button type="button" className="lf-location-current" onClick={useMyLocation}>Use my location</button>
+        </div>
       </div>
-      <div ref={mapRef} className="lf-location-map" role="application" aria-label="Choose the property's exact location on the map" />
+      <div ref={mapRef} className="lf-location-map" role="application" aria-label="Choose the property's exact location on the OpenStreetMap map" />
       {mapError && <p className="lf-location-error" role="status">{mapError}</p>}
       {latitude !== null && longitude !== null ? (
         <p className="lf-location-coordinates">
