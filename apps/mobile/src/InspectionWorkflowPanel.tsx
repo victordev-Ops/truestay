@@ -1,9 +1,9 @@
 import { useCallback, useEffect, useState, type FormEvent } from "react";
 import {
   acceptProposedInspectionTime, confirmInspectionAttendance, decideTenantInspection,
-  getPublicInspectionFee, issueInspectionQr, listManagedInspectionRequests,
+  getPublicInspectionFee, listManagedInspectionRequests,
   listMyTenantInspections, reportInspectionDispute, requestTenantInspection,
-  scanInspectionQr, setPropertyInspectionFee, type InspectionBookingRow, type TrueStaySupabaseClient,
+  setPropertyInspectionFee, type InspectionBookingRow, type TrueStaySupabaseClient,
 } from "@truestay/data-access";
 
 const LIVE_PAYMENTS_ENABLED = import.meta.env.VITE_INSPECTION_PAYMENTS_ENABLED === "true" && import.meta.env.VITE_FLW_SETTLEMENT_APPROVED === "true";
