@@ -635,6 +635,24 @@ export type Database = {
           notes: string | null;
           created_at: string;
           updated_at: string;
+          tenant_user_id: string | null;
+          workflow_state: string;
+          proposed_scheduled_at: string | null;
+          agent_fee_minor: number | null;
+          platform_fee_minor: number;
+          total_due_minor: number | null;
+          currency: string;
+          payment_state: string;
+          payment_reference: string | null;
+          payment_verified_at: string | null;
+          qr_token_hash: string | null;
+          qr_expires_at: string | null;
+          qr_scanned_at: string | null;
+          qr_scanned_by: string | null;
+          agent_confirmed_at: string | null;
+          tenant_confirmed_at: string | null;
+          dispute_reason: string | null;
+          settlement_state: string;
         };
         Insert: {
           id?: string;
@@ -648,16 +666,19 @@ export type Database = {
           notes?: string | null;
           created_at?: string;
           updated_at?: string;
+          tenant_user_id?: string | null; workflow_state?: string; proposed_scheduled_at?: string | null;
+          agent_fee_minor?: number | null; platform_fee_minor?: number; total_due_minor?: number | null; currency?: string;
+          payment_state?: string; payment_reference?: string | null; payment_verified_at?: string | null;
+          qr_token_hash?: string | null; qr_expires_at?: string | null; qr_scanned_at?: string | null; qr_scanned_by?: string | null;
+          agent_confirmed_at?: string | null; tenant_confirmed_at?: string | null; dispute_reason?: string | null; settlement_state?: string;
         };
         Update: {
-          client_id?: string | null;
-          property_id?: string | null;
-          client_name?: string;
-          property_label?: string | null;
-          scheduled_at?: string;
-          status?: string;
-          notes?: string | null;
-          updated_at?: string;
+          client_id?: string | null; property_id?: string | null; client_name?: string; property_label?: string | null;
+          scheduled_at?: string; status?: string; notes?: string | null; updated_at?: string;
+          tenant_user_id?: string | null; workflow_state?: string; proposed_scheduled_at?: string | null; agent_fee_minor?: number | null;
+          platform_fee_minor?: number; total_due_minor?: number | null; currency?: string; payment_state?: string; payment_reference?: string | null;
+          payment_verified_at?: string | null; qr_token_hash?: string | null; qr_expires_at?: string | null; qr_scanned_at?: string | null;
+          qr_scanned_by?: string | null; agent_confirmed_at?: string | null; tenant_confirmed_at?: string | null; dispute_reason?: string | null; settlement_state?: string;
         };
         Relationships: [];
       };
@@ -860,6 +881,14 @@ export type Database = {
           access_notes: string | null;
         }[];
       };
+      create_tenant_inspection_request: { Args: { _property_id: string; _scheduled_at: string; _notes?: string | null }; Returns: Database["public"]["Tables"]["inspection_bookings"]["Row"]; };
+      set_property_inspection_fee: { Args: { _property_id: string; _fee_minor: number }; Returns: undefined; };
+      get_public_inspection_fee: { Args: { _property_id: string }; Returns: number | null; };
+      decide_tenant_inspection_request: { Args: { _booking_id: string; _decision: string; _proposed_at?: string | null }; Returns: Database["public"]["Tables"]["inspection_bookings"]["Row"]; };
+      accept_proposed_inspection_time: { Args: { _booking_id: string }; Returns: Database["public"]["Tables"]["inspection_bookings"]["Row"]; };
+      mark_inspection_qr_scanned: { Args: { _booking_id: string; _agent_user_id: string }; Returns: Database["public"]["Tables"]["inspection_bookings"]["Row"]; };
+      confirm_inspection_attendance: { Args: { _booking_id: string }; Returns: Database["public"]["Tables"]["inspection_bookings"]["Row"]; };
+      report_inspection_dispute: { Args: { _booking_id: string; _reason: string }; Returns: Database["public"]["Tables"]["inspection_bookings"]["Row"]; };
       admin_set_user_role: {
         Args: {
           _user_id: string;

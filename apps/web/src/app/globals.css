@@ -4663,3 +4663,27 @@ button.acct-row:hover { background: #1b1b1f; }
 .lf-review-package-total small, .m-lf-review-package-total small { color: var(--muted); font-size: 10px; line-height: 1.4; }
 .lf-review-photo, .m-lf-review-photos video { object-fit: cover; max-width: 100%; }
 .m-lf-review-package-total { grid-column: 1 / -1; }
+
+/* Inspection marketplace workflow */
+.detail-inspection-panel { margin: 22px 0; padding: 18px; border: 1px solid var(--border); border-radius: var(--radius-lg); background: #fff; }
+.detail-inspection-heading h2 { margin: 4px 0; color: var(--navy); font-size: 20px; }
+.detail-inspection-heading p, .detail-inspection-note { color: var(--muted); font-size: 13px; line-height: 1.55; }
+.detail-eyebrow { color: var(--primary); font-size: 10px; font-weight: 800; letter-spacing: .12em; }
+.detail-inspection-form, .detail-inspection-manager form { display: grid; gap: 12px; margin-top: 14px; }
+.detail-inspection-form label, .detail-inspection-manager label { display: grid; gap: 6px; color: var(--navy); font-size: 12px; font-weight: 700; }
+.detail-inspection-form input, .detail-inspection-form textarea, .detail-inspection-manager input, .detail-inspection-actions input, .detail-inspection-dispute input { width: 100%; min-height: 42px; padding: 10px 12px; border: 1px solid var(--border); border-radius: 9px; color: var(--navy); background: #fff; font: inherit; }
+.detail-inspection-form textarea { min-height: 70px; resize: vertical; }
+.detail-inspection-fees { display: grid; gap: 8px; padding: 12px; border-radius: 10px; background: #f7f7f5; }
+.detail-inspection-fees > div { display: flex; justify-content: space-between; gap: 12px; color: var(--muted); font-size: 12px; }
+.detail-inspection-fees strong { color: var(--navy); }
+.detail-inspection-fees .detail-inspection-total { padding-top: 8px; border-top: 1px solid var(--border); color: var(--navy); font-weight: 800; }
+.detail-inspection-booking, .detail-inspection-manager { display: grid; gap: 10px; margin-top: 18px; padding-top: 16px; border-top: 1px solid var(--border); }
+.detail-inspection-booking h3, .detail-inspection-manager h3 { margin: 0; color: var(--navy); font-size: 15px; }
+.detail-inspection-booking p, .detail-inspection-request p { margin: 0; color: var(--muted); font-size: 12px; }
+.detail-inspection-token { display: grid; gap: 8px; padding: 12px; background: #f7f7f5; border-radius: 10px; overflow-wrap: anywhere; }
+.detail-inspection-token span { font-size: 12px; color: var(--muted); }
+.detail-inspection-token code { font-size: 14px; font-weight: 800; letter-spacing: .05em; color: var(--navy); }
+.detail-inspection-request { display: grid; gap: 8px; padding: 12px; border: 1px solid var(--border); border-radius: 10px; }
+.detail-inspection-actions { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.detail-inspection-actions input { flex: 1 1 180px; }
+.detail-inspection-dispute { display: grid; gap: 8px; }

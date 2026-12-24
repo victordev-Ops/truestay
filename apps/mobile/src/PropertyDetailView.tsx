@@ -18,6 +18,7 @@ import {
   ShieldIcon,
 } from "./icons";
 import { formatPropertyPrice } from "./PropertyCards";
+import { InspectionWorkflowPanel } from "./InspectionWorkflowPanel";
 import type { NavigationHandler } from "./discovery-feed";
 import { publishedPropertyFeeBreakdown, propertyFeeFrequencyLabel, propertyFeeLabel } from "@truestay/types";
 
@@ -240,6 +241,7 @@ export function PropertyDetailView({
               <span>{property.purpose === "rent" ? " / rent" : " / sale"}</span>
             </p>
             <PropertyFeeSummary property={property} fees={fees} />
+            <InspectionWorkflowPanel client={client} propertyId={property.id} propertyTitle={property.title} />
 
             <div className="detail-facts">
               <div>

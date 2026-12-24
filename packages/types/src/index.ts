@@ -206,8 +206,8 @@ export const ROLE_WORKSPACES: Record<UserRole, RoleWorkspaceInfo> = {
       {
         id: "book_inspections",
         label: "Inspection bookings & QR check-in",
-        description: "Inspection fee calculation and QR confirmation require owner policy approval.",
-        status: "planned",
+        description: "Request inspection times, agree schedules, verify attendance and raise disputes. Flutterwave collection and payout remain disabled pending provider approval.",
+        status: "live",
       },
       {
         id: "pay_bills",
@@ -246,8 +246,8 @@ export const ROLE_WORKSPACES: Record<UserRole, RoleWorkspaceInfo> = {
       {
         id: "manage_inspection_requests",
         label: "Inspection requests & QR scan",
-        description: "Booking requests and QR confirmation are pending inspection-fee policy approval.",
-        status: "planned",
+        description: "Set inspection fees, respond to tenant requests, verify check-in and confirm attendance. Live payment settlement remains disabled pending provider approval.",
+        status: "live",
       },
     ],
   },
@@ -660,3 +660,11 @@ export interface PaymentTransaction {
 }
 export * from "./workspace.ts";
 export * from "./property-fees.ts";
+
+export {
+  TRUESTAY_INSPECTION_PLATFORM_FEE_MINOR,
+  inspectionTotalMinor,
+  isInspectionQrEligible,
+  isInspectionSettlementReviewReady,
+} from "./inspection-workflow";
+export type { InspectionPaymentState, InspectionWorkflowState } from "./inspection-workflow";

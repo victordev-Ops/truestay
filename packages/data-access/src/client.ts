@@ -2687,3 +2687,89 @@ export function describeWorkspaceError(error: unknown, fallback: string): string
   }
   return error instanceof Error && error.message ? error.message : fallback;
 }
+
+/** Tenant marketplace inspection workflow. All amounts are integer kobo. */
+export interface TenantInspectionRequestInput {
+  propertyId: string;
+  scheduledAt: string;
+  notes?: string | null;
+}
+
+export async function getPublicInspectionFee(client: TrueStaySupabaseClient, propertyId: string): Promise<number | null> {
+  const { data, error } = await client.rpc("get_public_inspection_fee", { _property_id: propertyId });
+  if (error) throw error;
+  return data === null ? null : Number(data);
+}
+
+export async function setPropertyInspectionFee(client: TrueStaySupabaseClient, propertyId: string, feeMinor: number): Promise<void> {
+  if (!Number.isSafeInteger(feeMinor) || feeMinor < 0 || feeMinor > 100_000_000) throw new Error("Enter a valid inspection fee in naira.");
+  const { error } = await client.rpc("set_property_inspection_fee", { _property_id: propertyId, _fee_minor: feeMinor });
+  if (error) throw error;
+}
+
+export async function requestTenantInspection(client: TrueStaySupabaseClient, input: TenantInspectionRequestInput): Promise<InspectionBookingRow> {
+  const when = new Date(input.scheduledAt);
+  if (!Number.isFinite(when.getTime()) || when.getTime() <= Date.now()) throw new Error("Choose a future inspection date and time.");
+  const notes = cleanOptionalText(input.notes, 1000);
+  const { data, error } = await client.rpc("create_tenant_inspection_request", {
+    _property_id: input.propertyId, _scheduled_at: when.toISOString(), _notes: notes,
+  });
+  if (error) throw error;
+  return data;
+}
+
+export async function listMyTenantInspections(client: TrueStaySupabaseClient, userId: string): Promise<InspectionBookingRow[]> {
+  const { data, error } = await client.from("inspection_bookings").select("*").eq("tenant_user_id", userId).order("created_at", { ascending: false }).limit(100);
+  if (error) throw error;
+  return data ?? [];
+}
+
+export async function listManagedInspectionRequests(client: TrueStaySupabaseClient, userId: string): Promise<InspectionBookingRow[]> {
+  const { data, error } = await client.from("inspection_bookings").select("*").eq("agent_user_id", userId).not("tenant_user_id", "is", null).order("scheduled_at", { ascending: true }).limit(200);
+  if (error) throw error;
+  return data ?? [];
+}
+
+export async function decideTenantInspection(client: TrueStaySupabaseClient, bookingId: string, decision: "accept" | "reject" | "propose_time", proposedAt?: string): Promise<InspectionBookingRow> {
+  const { data, error } = await client.rpc("decide_tenant_inspection_request", { _booking_id: bookingId, _decision: decision, _proposed_at: proposedAt ?? null });
+  if (error) throw error;
+  return data;
+}
+
+export async function acceptProposedInspectionTime(client: TrueStaySupabaseClient, bookingId: string): Promise<InspectionBookingRow> {
+  const { data, error } = await client.rpc("accept_proposed_inspection_time", { _booking_id: bookingId });
+  if (error) throw error;
+  return data;
+}
+
+export async function confirmInspectionAttendance(client: TrueStaySupabaseClient, bookingId: string): Promise<InspectionBookingRow> {
+  const { data, error } = await client.rpc("confirm_inspection_attendance", { _booking_id: bookingId });
+  if (error) throw error;
+  return data;
+}
+
+export async function reportInspectionDispute(client: TrueStaySupabaseClient, bookingId: string, reason: string): Promise<InspectionBookingRow> {
+  const { data, error } = await client.rpc("report_inspection_dispute", { _booking_id: bookingId, _reason: reason.trim() });
+  if (error) throw error;
+  return data;
+}
+
+export async function initializeInspectionPayment(client: TrueStaySupabaseClient, bookingId: string): Promise<{ checkoutUrl: string; reference: string }> {
+  const { data, error } = await client.functions.invoke("inspection-payments", { body: { bookingId } });
+  if (error) throw error;
+  if (!data?.checkoutUrl) throw new Error(data?.error ?? "Payment checkout is not available.");
+  return data as { checkoutUrl: string; reference: string };
+}
+
+export async function issueInspectionQr(client: TrueStaySupabaseClient, bookingId: string): Promise<{ token: string; expiresAt: string }> {
+  const { data, error } = await client.functions.invoke("inspection-qr", { body: { action: "issue", bookingId } });
+  if (error) throw error;
+  if (!data?.token) throw new Error(data?.error ?? "Inspection QR is not available yet.");
+  return data as { token: string; expiresAt: string };
+}
+
+export async function scanInspectionQr(client: TrueStaySupabaseClient, bookingId: string, token: string): Promise<void> {
+  const { data, error } = await client.functions.invoke("inspection-qr", { body: { action: "scan", bookingId, token } });
+  if (error) throw error;
+  if (!data?.verified) throw new Error(data?.error ?? "QR verification failed.");
+}

@@ -840,8 +840,9 @@ export function AgentCRM({
                     </span>
                   </div>
                   {booking.notes && <p className="agent-client-notes">{booking.notes}</p>}
+                  {booking.tenant_user_id && <p className="ws-note-card">Tenant request · {booking.workflow_state.replaceAll("_", " ")}. Open the property listing to manage the request.</p>}
                   <div className="agent-card-actions">
-                    {statusValue === "pending" && (
+                    {!booking.tenant_user_id && statusValue === "pending" && (
                       <>
                         <button
                           type="button"
@@ -862,7 +863,7 @@ export function AgentCRM({
                         </button>
                       </>
                     )}
-                    {statusValue === "confirmed" && (
+                    {!booking.tenant_user_id && statusValue === "confirmed" && (
                       <>
                         <button
                           type="button"

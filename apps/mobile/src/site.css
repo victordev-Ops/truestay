@@ -4823,3 +4823,24 @@ button.hp-feature-card.hp-feature-bills { background: linear-gradient(145deg, #2
 
 .m-terms-overlay { position: fixed; inset: 0; z-index: 500; overflow-y: auto; background: #F2EEE6; padding: env(safe-area-inset-top) 0 env(safe-area-inset-bottom); }
 .m-terms-overlay .terms-content { min-height: 100%; padding-bottom: 40px; }
+
+/* Tenant/agent inspection workflow */
+.inspection-mobile-panel { display: grid; gap: 12px; margin: 18px 0; padding: 16px; border: 1px solid var(--border); border-radius: 14px; background: #fff; }
+.inspection-mobile-panel h2 { margin: 0; color: var(--navy); font-size: 20px; }
+.inspection-mobile-panel h3 { margin: 0; color: var(--navy); font-size: 15px; }
+.inspection-mobile-panel p { margin: 0; color: var(--muted); font-size: 12px; line-height: 1.55; }
+.inspection-mobile-eyebrow { color: var(--primary); font-size: 10px; font-weight: 800; letter-spacing: .12em; }
+.inspection-mobile-form, .inspection-mobile-manager form { display: grid; gap: 10px; }
+.inspection-mobile-form label, .inspection-mobile-manager label { display: grid; gap: 6px; color: var(--navy); font-size: 12px; font-weight: 700; }
+.inspection-mobile-panel input, .inspection-mobile-panel textarea { width: 100%; min-height: 42px; padding: 10px; border: 1px solid var(--border); border-radius: 9px; background: #fff; color: var(--navy); font: inherit; }
+.inspection-mobile-panel textarea { min-height: 70px; }
+.inspection-mobile-fees { display: grid; gap: 8px; padding: 12px; border-radius: 10px; background: #f6f5f1; }
+.inspection-mobile-fees span { display: flex; justify-content: space-between; gap: 8px; color: var(--muted); font-size: 12px; }
+.inspection-mobile-fees strong { color: var(--navy); }
+.inspection-mobile-card, .inspection-mobile-manager { display: grid; gap: 10px; padding-top: 14px; border-top: 1px solid var(--border); }
+.inspection-mobile-token { display: grid; gap: 8px; padding: 12px; background: #f6f5f1; border-radius: 9px; overflow-wrap: anywhere; }
+.inspection-mobile-token small { color: var(--muted); }
+.inspection-mobile-token code { font-weight: 800; font-size: 13px; color: var(--navy); }
+.inspection-mobile-actions { display: flex; gap: 8px; flex-wrap: wrap; }
+.inspection-mobile-note { padding: 10px; border-radius: 8px; background: #f6f5f1; }
+.inspection-mobile-error { color: #a12620 !important; }

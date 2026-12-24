@@ -44,3 +44,15 @@ file_size_limit = "10MiB"
 [functions.delete-account]
 enabled = true
 verify_jwt = true
+
+[functions.inspection-payments]
+enabled = true
+verify_jwt = true
+
+[functions.flutterwave-webhook]
+enabled = true
+verify_jwt = false
+
+[functions.inspection-qr]
+enabled = true
+verify_jwt = true

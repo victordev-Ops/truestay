@@ -1133,8 +1133,9 @@ export function AgentWorkspace({
                     </span>
                   </div>
                   {booking.notes && <p className="agent-client-notes">{booking.notes}</p>}
+                  {booking.tenant_user_id && <div className="agent-card-actions"><span className="ws-note-card">Tenant request · {booking.workflow_state.replaceAll("_", " ")}</span>{booking.property?.slug && <Link className="btn btn-secondary btn-sm" href={`/properties/${booking.property.slug}`}>Open inspection workflow</Link>}</div>}
                   <div className="agent-card-actions">
-                    {statusValue === "pending" && (
+                    {!booking.tenant_user_id && statusValue === "pending" && (
                       <>
                         <button
                           type="button"
@@ -1155,7 +1156,7 @@ export function AgentWorkspace({
                         </button>
                       </>
                     )}
-                    {statusValue === "confirmed" && (
+                    {!booking.tenant_user_id && statusValue === "confirmed" && (
                       <>
                         <button
                           type="button"

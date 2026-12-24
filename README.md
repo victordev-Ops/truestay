@@ -110,3 +110,7 @@ The initial Supabase database slice is applied to the hosted project. The web an
 - Do not expose Supabase service-role keys or payment-provider secrets in client applications.
 - Do not deploy or modify production resources without explicit authorization.
 - Follow `ARCHITECTURE.md` for business rules, security, module boundaries, and unresolved decisions.
+
+## Inspection booking workflow
+
+See [`INSPECTION-PRODUCTION-IMPLEMENTATION.md`](./INSPECTION-PRODUCTION-IMPLEMENTATION.md) for the tenant booking, manager decision, fixed ₦1,000 TrueStay fee, Flutterwave-gated payment, attendance verification, GPS privacy, and remaining production blockers. Live payments and settlement are disabled by default.

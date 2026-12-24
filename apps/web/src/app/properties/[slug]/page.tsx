@@ -10,6 +10,7 @@ import {
 } from "@/components/icons";
 import { formatPropertyPrice } from "@/components/property-card";
 import { SiteFooter } from "@/components/site-footer";
+import { InspectionWorkflowPanel } from "@/components/inspection-workflow-panel";
 import { SiteHeader } from "@/components/site-header";
 import {
   getPublishedPropertyBySlug,
@@ -169,6 +170,7 @@ export default async function PropertyDetailPage({
                 <span>{property.purpose === "rent" ? " / rent" : " / sale"}</span>
               </p>
               <PropertyFeeSummary property={property} fees={fees} />
+              <InspectionWorkflowPanel propertyId={property.id} propertyTitle={property.title} />
 
               <div className="detail-facts">
                 <div>
