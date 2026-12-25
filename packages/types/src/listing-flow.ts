@@ -521,6 +521,7 @@ export interface ListingFinancialBreakdown {
   additionalFeesTotalMinor: number;
   oneTimeAdditionalFeesMinor: number;
   recurringAdditionalFeesMinor: number;
+  inspectionFeeMinor: number;
   initialPackageTotalMinor: number | null;
   hasInvalidFees: boolean;
 }
@@ -544,7 +545,14 @@ export function listingFinancialBreakdown(draft: ListingDraft): ListingFinancial
   let additionalFeesTotalMinor = 0;
   let oneTimeAdditionalFeesMinor = 0;
   let recurringAdditionalFeesMinor = 0;
+  const inspectionFeeMinor = draft.inspectionFeeAvailable && isPositiveNaira(draft.inspectionFee)
+    ? Number(BigInt(digitsOnly(draft.inspectionFee)) * 100n)
+    : 0;
+  const safeInspectionFeeMinor = Number.isSafeInteger(inspectionFeeMinor) ? inspectionFeeMinor : null;
   let hasInvalidFees = false;
+  if (draft.inspectionFeeAvailable && (!isPositiveNaira(draft.inspectionFee) || safeInspectionFeeMinor === null)) {
+    hasInvalidFees = true;
+  }
   const lines: ListingFinancialBreakdownLine[] = draft.additionalFees.map((fee) => {
     const amountMinor = additionalFeeAmountMinor(fee, safePriceMinor);
     if (additionalFeeValidationError(fee) !== null) hasInvalidFees = true;
@@ -569,9 +577,9 @@ export function listingFinancialBreakdown(draft: ListingDraft): ListingFinancial
     };
   });
 
-  const initialTotal = safePriceMinor === null
+  const initialTotal = safePriceMinor === null || safeInspectionFeeMinor === null
     ? null
-    : BigInt(safePriceMinor) + BigInt(oneTimeAdditionalFeesMinor);
+    : BigInt(safePriceMinor) + BigInt(oneTimeAdditionalFeesMinor) + BigInt(safeInspectionFeeMinor);
   const initialPackageTotalMinor =
     initialTotal !== null && initialTotal <= BigInt(Number.MAX_SAFE_INTEGER)
       ? Number(initialTotal)
@@ -585,6 +593,7 @@ export function listingFinancialBreakdown(draft: ListingDraft): ListingFinancial
     additionalFeesTotalMinor,
     oneTimeAdditionalFeesMinor,
     recurringAdditionalFeesMinor,
+    inspectionFeeMinor: safeInspectionFeeMinor ?? 0,
     initialPackageTotalMinor,
     hasInvalidFees,
   };
@@ -747,6 +756,7 @@ export function isStepValid(step: ListingStep, draft: ListingDraft): boolean {
     case 3:
       return (
         isPositiveNaira(draft.expectedRent) &&
+        (!draft.inspectionFeeAvailable || isPositiveNaira(draft.inspectionFee)) &&
         (draft.maintenance === "" || /^\d+$/.test(draft.maintenance)) &&
         draft.additionalFees.every(isAdditionalFeeValid) &&
         listingFinancialBreakdown(draft).additionalFeesTotalMinor >= 0
@@ -811,6 +821,9 @@ export function stepValidationMessage(step: ListingStep, draft: ListingDraft): s
       }
       if (draft.maintenance !== "" && !/^\d+$/.test(draft.maintenance)) {
         return "Maintenance should be a whole number in Naira, or left blank.";
+      }
+      if (draft.inspectionFeeAvailable && !isPositiveNaira(draft.inspectionFee)) {
+        return "Enter a valid inspection fee in Naira, or turn off inspection-fee availability.";
       }
       for (const fee of draft.additionalFees) {
         const feeError = additionalFeeValidationError(fee);

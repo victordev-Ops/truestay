@@ -16,9 +16,13 @@ type LeafletMap = {
   remove(): void;
   invalidateSize(): void;
 };
+type LeafletTileLayer = {
+  addTo(map: LeafletMap): unknown;
+  on(event: string, callback: () => void): LeafletTileLayer;
+};
 type LeafletApi = {
   map(element: HTMLElement, options?: Record<string, unknown>): LeafletMap;
-  tileLayer(url: string, options: Record<string, unknown>): { addTo(map: LeafletMap): unknown };
+  tileLayer(url: string, options: Record<string, unknown>): LeafletTileLayer;
   marker(point: Coordinates, options?: Record<string, unknown>): LeafletMarker;
 };
 declare global {
@@ -28,6 +32,7 @@ declare global {
 const LEAFLET_CSS = "https://unpkg.com/leaflet@1.9.4/dist/leaflet.css";
 const LEAFLET_JS = "https://unpkg.com/leaflet@1.9.4/dist/leaflet.js";
 const OSM_TILES = "https://tile.openstreetmap.org/{z}/{x}/{y}.png";
+const FALLBACK_TILES = "https://{s}.basemaps.cartocdn.com/light_all/{z}/{x}/{y}{r}.png";
 
 let leafletLoader: Promise<LeafletApi> | null = null;
 function loadLeaflet(): Promise<LeafletApi> {
@@ -120,10 +125,22 @@ export function PropertyLocationPicker({
         : { lat: 9.082, lng: 8.6753 };
       const map = L.map(mapRef.current, { scrollWheelZoom: true }).setView(initial, latitude !== null ? 16 : 6);
       createdMap = map;
-      L.tileLayer(OSM_TILES, {
+      let fallbackTilesAdded = false;
+      const primaryTiles = L.tileLayer(OSM_TILES, {
         maxZoom: 19,
         attribution: '&copy; <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noreferrer">OpenStreetMap contributors</a>',
-      }).addTo(map);
+      });
+      primaryTiles.on("tileerror", () => {
+        if (fallbackTilesAdded || !active) return;
+        fallbackTilesAdded = true;
+        setMapStatus("The primary map tiles are unavailable. Trying an alternate map…");
+        L.tileLayer(FALLBACK_TILES, {
+          maxZoom: 20,
+          subdomains: "abcd",
+          attribution: '&copy; OpenStreetMap contributors &copy; <a href="https://carto.com/attributions" target="_blank" rel="noreferrer">CARTO</a>',
+        }).addTo(map);
+      });
+      primaryTiles.addTo(map);
       const marker = L.marker(initial, { draggable: true }).addTo(map);
       marker.on("dragend", () => {
         const point = marker.getLatLng();
@@ -181,7 +198,13 @@ export function PropertyLocationPicker({
       setSuggestions(results);
       if (results.length === 0) setMapError("No matching Nigerian address was found. Try a nearby landmark or place the pin manually.");
     } catch (error) {
-      setMapError(error instanceof Error ? error.message : "Address search failed.");
+      setMapError(
+        error instanceof TypeError
+          ? "The address search service could not be reached. Check your connection, or choose the location manually on the map."
+          : error instanceof Error
+            ? error.message
+            : "Address search failed. Please try again or place the pin manually.",
+      );
     } finally {
       setSearching(false);
     }
