@@ -73,15 +73,29 @@ function isInNigeria(point: Coordinates) {
 
 type AddressSuggestion = { address: string; point: Coordinates };
 
-async function searchNigeriaAddress(query: string): Promise<AddressSuggestion[]> {
-  const params = new URLSearchParams({ q: query, format: "jsonv2", limit: "6", countrycodes: "ng", addressdetails: "1" });
-  const response = await fetch(`https://nominatim.openstreetmap.org/search?${params.toString()}`, {
-    headers: { Accept: "application/json" },
+async function searchNigeriaAddress(query: string, signal?: AbortSignal): Promise<AddressSuggestion[]> {
+  const params = new URLSearchParams({
+    q: query, limit: "6", lang: "en", lat: "9.082", lon: "8.6753",
+    bbox: "2.6,4.2,14.8,13.9",
   });
-  if (!response.ok) throw new Error(`Address search failed (${response.status}). Please try again.`);
-  const results = await response.json() as Array<{ display_name: string; lat: string; lon: string }>;
-  return results.filter((item) => isInNigeria({ lat: Number(item.lat), lng: Number(item.lon) }))
-    .map((item) => ({ address: item.display_name, point: { lat: Number(item.lat), lng: Number(item.lon) } }));
+  const response = await fetch(`https://photon.komoot.io/api/?${params.toString()}`, {
+    headers: { Accept: "application/geo+json" }, signal,
+  });
+  if (!response.ok) throw new Error(`Address suggestions are temporarily unavailable (${response.status}).`);
+  const payload = await response.json() as { features?: Array<{
+    geometry?: { coordinates?: [number, number] };
+    properties?: Record<string, unknown>;
+  }> };
+  return (payload.features ?? []).flatMap((feature) => {
+    const coordinates = feature.geometry?.coordinates;
+    const props = feature.properties ?? {};
+    const point = coordinates ? { lng: Number(coordinates[0]), lat: Number(coordinates[1]) } : null;
+    if (!point || !isInNigeria(point) || String(props.country ?? "").toLowerCase() !== "nigeria") return [];
+    const address = [props.name, props.street, props.district, props.city, props.state, props.country]
+      .filter((value): value is string => typeof value === "string" && value.trim().length > 0)
+      .filter((value, index, all) => all.indexOf(value) === index).join(", ");
+    return address ? [{ address, point: { lat: point.lat, lng: point.lng } }] : [];
+  });
 }
 
 export function PropertyLocationPicker({
@@ -116,6 +130,31 @@ export function PropertyLocationPicker({
   }, [onAddressChange, onCoordinatesChange]);
 
   useEffect(() => {
+    const query = address.trim();
+    if (query.length < 3 || selectedSuggestion.current === query) {
+      if (selectedSuggestion.current === query) selectedSuggestion.current = "";
+      setSuggestions([]);
+      setSearching(false);
+      return;
+    }
+    const controller = new AbortController();
+    const timer = window.setTimeout(() => {
+      setSearching(true);
+      setMapError("");
+      void searchNigeriaAddress(query, controller.signal)
+        .then((results) => { if (!controller.signal.aborted) setSuggestions(results); })
+        .catch((cause) => {
+          if (!controller.signal.aborted) {
+            setSuggestions([]);
+            setMapError(cause instanceof Error ? cause.message : "Address suggestions could not be loaded.");
+          }
+        })
+        .finally(() => { if (!controller.signal.aborted) setSearching(false); });
+    }, 550);
+    return () => { window.clearTimeout(timer); controller.abort(); };
+  }, [address]);
+
+  useEffect(() => {
     let active = true;
     let createdMap: LeafletMap | null = null;
     void loadLeaflet().then((L) => {
@@ -125,22 +164,32 @@ export function PropertyLocationPicker({
         : { lat: 9.082, lng: 8.6753 };
       const map = L.map(mapRef.current, { scrollWheelZoom: true }).setView(initial, latitude !== null ? 16 : 6);
       createdMap = map;
-      let fallbackTilesAdded = false;
-      const primaryTiles = L.tileLayer(OSM_TILES, {
-        maxZoom: 19,
-        attribution: '&copy; <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noreferrer">OpenStreetMap contributors</a>',
-      });
-      primaryTiles.on("tileerror", () => {
-        if (fallbackTilesAdded || !active) return;
-        fallbackTilesAdded = true;
-        setMapStatus("The primary map tiles are unavailable. Trying an alternate map…");
-        L.tileLayer(FALLBACK_TILES, {
-          maxZoom: 20,
-          subdomains: "abcd",
-          attribution: '&copy; OpenStreetMap contributors &copy; <a href="https://carto.com/attributions" target="_blank" rel="noreferrer">CARTO</a>',
-        }).addTo(map);
-      });
-      primaryTiles.addTo(map);
+      const addTileLayer = (index: number) => {
+        if (!active || index >= 3) return;
+        const sources = [
+          ["https://tile.openstreetmap.org/{z}/{x}/{y}.png", { maxZoom: 19, attribution: '&copy; OpenStreetMap contributors' }, "OpenStreetMap"],
+          ["https://{s}.basemaps.cartocdn.com/light_all/{z}/{x}/{y}{r}.png", { maxZoom: 20, subdomains: "abcd", attribution: '&copy; OpenStreetMap contributors &copy; CARTO' }, "CARTO"],
+          ["https://server.arcgisonline.com/ArcGIS/rest/services/World_Street_Map/MapServer/tile/{z}/{y}/{x}", { maxZoom: 19, attribution: "Tiles &copy; Esri" }, "Esri"],
+        ] as const;
+        const [url, options, label] = sources[index];
+        let loaded = false;
+        let fallbackQueued = false;
+        const layer = L.tileLayer(url, options);
+        const tryFallback = () => {
+          if (loaded || fallbackQueued || index >= 2 || !active) return;
+          fallbackQueued = true;
+          window.setTimeout(() => {
+            if (loaded || !active) return;
+            setMapStatus(`${label} tiles unavailable. Trying another map provider…`);
+            addTileLayer(index + 1);
+          }, 800);
+        };
+        layer.on("tileload", () => { loaded = true; setMapStatus("Map ready. Tap the map or drag the pin."); });
+        layer.on("tileerror", tryFallback);
+        layer.addTo(map);
+        if (index === 0) window.setTimeout(tryFallback, 4500);
+      };
+      addTileLayer(0);
       const marker = L.marker(initial, { draggable: true }).addTo(map);
       marker.on("dragend", () => {
         const point = marker.getLatLng();
@@ -239,7 +288,7 @@ export function PropertyLocationPicker({
           value={address}
           maxLength={500}
           placeholder="Search street, estate, neighbourhood, LGA or village in Nigeria"
-          onChange={(event) => { onAddressChange(event.target.value); setSuggestions([]); }}
+          onChange={(event) => { selectedSuggestion.current = ""; onAddressChange(event.target.value); }}
           onKeyDown={(event) => { if (event.key === "Enter") { event.preventDefault(); void searchAddress(); } }}
         />
         <span className="lf-optional">Private address. Search uses OpenStreetMap's Nominatim service; manual entry is also available.</span>

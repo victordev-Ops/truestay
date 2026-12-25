@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState, type FormEvent } from "react";
+import { createPortal } from "react-dom";
 import { InspectionQrScanner } from "./InspectionQrScanner";
 import { QRCodeSVG } from "qrcode.react";
 import { Browser } from "@capacitor/browser";
@@ -43,7 +44,16 @@ export function InspectionWorkflowPanel({ client, propertyId, propertyTitle, tri
     const { data } = await client.auth.getUser();
     const id = data.user?.id ?? null;
     setUserId(id);
-    if (triggerOnly) { const config = await getPublicInspectionFeeConfig(client, propertyId); setFee(config.feeMinor); setFeeAvailable(config.available); return; }
+    if (triggerOnly) {
+      const [config, ownRows] = await Promise.all([
+        getPublicInspectionFeeConfig(client, propertyId),
+        id ? listMyTenantInspections(client, id) : Promise.resolve([]),
+      ]);
+      setFee(config.feeMinor);
+      setFeeAvailable(config.available);
+      setTenantRows(ownRows.filter((row) => row.property_id === propertyId));
+      return;
+    }
     if (!id) return;
     const [feeConfig, tenants, managers, canManage] = await Promise.all([
       getPublicInspectionFeeConfig(client, propertyId), listMyTenantInspections(client, id),
@@ -68,20 +78,50 @@ export function InspectionWorkflowPanel({ client, propertyId, propertyTitle, tri
       .on("postgres_changes", { event: "*", schema: "public", table: "inspection_bookings", filter: `property_id=eq.${propertyId}` }, () => { void refresh(); })
       .on("postgres_changes", { event: "*", schema: "public", table: "inspection_booking_events" }, () => { void refresh(); })
       .subscribe();
-    return () => { void client.removeChannel(channel); };
+    const poll = window.setInterval(() => {
+      if (document.visibilityState === "visible") void refresh().catch(() => undefined);
+    }, 15000);
+    const onVisible = () => { if (document.visibilityState === "visible") void refresh().catch(() => undefined); };
+    document.addEventListener("visibilitychange", onVisible);
+    return () => {
+      window.clearInterval(poll);
+      document.removeEventListener("visibilitychange", onVisible);
+      void client.removeChannel(channel);
+    };
   }, [client, propertyId, refresh]);
   const latest = tenantRows[0] ?? null;
 
-  async function perform(action: () => Promise<unknown>, success: string) {
+  useEffect(() => {
+    if (!modalOpen) return;
+    const previousOverflow = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape" && !busy) setModalOpen(false);
+    };
+    document.addEventListener("keydown", onKeyDown);
+    return () => {
+      document.body.style.overflow = previousOverflow;
+      document.removeEventListener("keydown", onKeyDown);
+    };
+  }, [modalOpen, busy]);
+
+  async function perform(action: () => Promise<unknown>, success: string): Promise<boolean> {
     setBusy(true); setError(""); setMessage("");
-    try { await action(); setMessage(success); await refresh(); }
-    catch (cause) { setError(cause instanceof Error ? cause.message : "Action failed. Please try again."); }
-    finally { setBusy(false); }
+    try {
+      await action();
+      setMessage(success);
+      await refresh();
+      return true;
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : "Action failed. Please try again.");
+      return false;
+    } finally { setBusy(false); }
   }
 
   async function submit(event: FormEvent) {
     event.preventDefault(); if (!client || !scheduledAt || !availableUntil) return;
-    await perform(() => requestTenantInspection(client, { propertyId, availableFrom: scheduledAt, availableUntil, notes }), "Your inspection request has been sent.");
+    const sent = await perform(() => requestTenantInspection(client, { propertyId, availableFrom: scheduledAt, availableUntil, notes }), "Your inspection request has been sent.");
+    if (!sent) return;
     setNotes(""); setScheduledAt(""); setAvailableUntil("");
     setModalOpen(false);
   }
@@ -108,7 +148,7 @@ export function InspectionWorkflowPanel({ client, propertyId, propertyTitle, tri
     {!triggerOnly && <><span className="inspection-mobile-eyebrow">PROPERTY VISIT</span><h2>Book an inspection</h2><p>Request a visit for {propertyTitle}. The property manager must accept your preferred time before payment.</p></>}
     {!userId ? <><button type="button" className="btn btn-primary inspection-mobile-open" disabled>Book an Inspection</button><p>Sign in to request an inspection.</p></> : <>
       <button type="button" className="btn btn-primary inspection-mobile-open" onClick={() => setModalOpen(true)}>Book an Inspection</button>
-      {modalOpen && <div className="inspection-modal-backdrop" role="presentation" onMouseDown={(event) => { if (event.target === event.currentTarget) setModalOpen(false); }}>
+      {modalOpen && createPortal(<div className="inspection-modal-backdrop" role="presentation" onMouseDown={(event) => { if (event.target === event.currentTarget) setModalOpen(false); }}>
         <section className="inspection-modal-card" role="dialog" aria-modal="true" aria-labelledby="inspection-mobile-modal-title">
           <div className="inspection-modal-heading"><h3 id="inspection-mobile-modal-title">Book an Inspection</h3><button type="button" className="btn btn-secondary" onClick={() => setModalOpen(false)}>Close</button></div>
       <form onSubmit={submit} className="inspection-mobile-form"><label>Available from<input type="datetime-local" required value={scheduledAt} min={new Date(Date.now()+60000).toISOString().slice(0,16)} onChange={(e) => { setScheduledAt(e.target.value); if (availableUntil && availableUntil <= e.target.value) setAvailableUntil(""); }} /></label><label>Available until<input type="datetime-local" required value={availableUntil} min={scheduledAt || new Date(Date.now()+60000).toISOString().slice(0,16)} onChange={(e) => setAvailableUntil(e.target.value)} /></label><label>Note (optional)<textarea value={notes} maxLength={1000} onChange={(e) => setNotes(e.target.value)} /></label>
@@ -116,8 +156,8 @@ export function InspectionWorkflowPanel({ client, propertyId, propertyTitle, tri
         <button className="btn btn-primary" type="submit" disabled={busy}>Request inspection</button>
       </form>
         </section>
-      </div>}
-      {!triggerOnly && latest && <article className="inspection-mobile-card"><h3>Your request · {latest.workflow_state.replaceAll("_", " ")}</h3><p>{latest.workflow_state === "requested" && latest.availability_end_at ? `Available ${when(latest.scheduled_at)} – ${when(latest.availability_end_at)}` : when(latest.scheduled_at)}</p>{latest.manager_message && <p className="inspection-mobile-note">Manager's appointment terms: {latest.manager_message}</p>}
+      </div>, document.body)}
+      {latest && <article className="inspection-mobile-card"><h3>Your request · {latest.workflow_state.replaceAll("_", " ")}</h3><p>{latest.workflow_state === "requested" && latest.availability_end_at ? `Available ${when(latest.scheduled_at)} – ${when(latest.availability_end_at)}` : when(latest.scheduled_at)}</p>{latest.manager_message && <p className="inspection-mobile-note">Manager's appointment terms: {latest.manager_message}</p>}
         {latest.workflow_state === "proposed" && latest.proposed_scheduled_at && <><p>Proposed: {when(latest.proposed_scheduled_at)}</p><button className="btn btn-primary" disabled={busy} onClick={() => void perform(() => acceptProposedInspectionTime(client, latest.id), "New time accepted.")}>Accept proposed time</button></>}
         {latest.workflow_state === "accepted_awaiting_payment" && <><p>{naira(latest.total_due_minor ?? 0)} total, including ₦1,000 TrueStay fee.</p>{LIVE_PAYMENTS_ENABLED ? <button className="btn btn-primary" disabled={busy} onClick={() => void perform(async () => { const result = await initializeInspectionPayment(client, latest.id); await Browser.open({ url: result.checkoutUrl }); }, "Opening EscrowPay bank-transfer checkout…")}>Pay with EscrowPay</button> : <p className="inspection-mobile-note">EscrowPay checkout is not enabled yet. Do not transfer money manually.</p>}</>}
         {latest.payment_state === "paid" && latest.workflow_state === "scheduled" && <><p>Payment verified. No funds have been released to the agent.</p>{exactAddress && <p>Private inspection address: <strong>{exactAddress}</strong></p>}{exactCoordinates && <p>Private GPS pin: {exactCoordinates.latitude.toFixed(6)}, {exactCoordinates.longitude.toFixed(6)} · <a href={`https://www.google.com/maps/dir/?api=1&destination=${exactCoordinates.latitude},${exactCoordinates.longitude}`} target="_blank" rel="noreferrer">Open directions</a></p>}<button className="btn btn-primary" disabled={busy} onClick={() => void perform(async () => { const { data, error: invokeError } = await client.functions.invoke("inspection-qr", { body: { action: "issue", bookingId: latest.id } }); if (invokeError || !data?.token) throw new Error(data?.error ?? invokeError?.message ?? "QR unavailable"); setQrTokens((current) => ({ ...current, [latest.id]: data.token })); }, "Check-in code generated.")}>Generate check-in code</button>{qrTokens[latest.id] && <div className="inspection-mobile-token"><small>Show this one-time code to the assigned agent</small><QRCodeSVG value={qrTokens[latest.id]} size={220} level="H" includeMargin /> <code>{qrTokens[latest.id]}</code></div>}</>}
