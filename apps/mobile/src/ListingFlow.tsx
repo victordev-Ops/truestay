@@ -321,6 +321,11 @@ export function ListingFlow({
       setError("Maintenance should be a whole Naira amount, or left blank.");
       return;
     }
+    if (draft.inspectionFeeAvailable && !draft.inspectionFee.trim()) {
+      setStep(3);
+      setError("Enter the inspection fee or turn off inspection-fee availability.");
+      return;
+    }
     for (const fee of draft.additionalFees) {
       const feeError = additionalFeeValidationError(fee);
       if (feeError) {
@@ -359,6 +364,8 @@ export function ListingFlow({
         }`,
         priceMinor,
         maintenanceFeeMinor: maintenanceMinor,
+        inspectionFeeAvailable: draft.inspectionFeeAvailable,
+        inspectionFeeMinor: draft.inspectionFeeAvailable ? Number(BigInt(draft.inspectionFee) * 100n) : 0,
         bedrooms: draft.bhk === "na" ? null : Number(draft.bhk.replace("+", "")) || null,
         bathrooms: draft.bathrooms === "0" ? 0 : Number(draft.bathrooms) || null,
         toilets: draft.toilets === "0" ? 0 : Number(draft.toilets) || null,
@@ -823,6 +830,18 @@ export function ListingFlow({
               </div>
 
               <section className="m-lf-section m-lf-fees">
+                <h2>Inspection booking fee</h2>
+                <p className="m-lf-hint">Choose whether tenants pay an inspection fee to the listing manager. TrueStay's separate fixed ₦1,000 commission is added after the appointment is accepted.</p>
+                <label className="m-lf-check-row">
+                  <input type="checkbox" checked={draft.inspectionFeeAvailable} disabled={publishing} onChange={(event) => updateDraft({ inspectionFeeAvailable: event.target.checked, inspectionFee: event.target.checked ? draft.inspectionFee : "" })} />
+                  Inspection fee is available for this property
+                </label>
+                {draft.inspectionFeeAvailable ? (
+                  <label className="m-lf-field">
+                    Inspection fee (₦)
+                    <input type="text" inputMode="numeric" autoComplete="off" value={formatNairaInput(draft.inspectionFee)} placeholder="5,000" disabled={publishing} onChange={(event) => updateDraft({ inspectionFee: digitsOnly(event.target.value) })} />
+                  </label>
+                ) : <p className="m-lf-hint">No property inspection fee will be charged. The tenant will only pay the TrueStay commission of ₦1,000.</p>}
                 <div className="m-lf-section-head">
                   <div>
                     <h2>Additional Property Fees</h2>

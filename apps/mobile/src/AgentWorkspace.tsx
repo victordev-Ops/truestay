@@ -9,6 +9,7 @@ import {
 } from "@truestay/data-access";
 import { ArrowRightIcon, MapPinIcon, PlusIcon } from "./icons";
 import { AgentCRM } from "./AgentCRM";
+import { InspectionActivityWorkspace } from "./InspectionActivityWorkspace";
 import type { NavigationHandler } from "./discovery-feed";
 
 type ListingTab = "all" | "published" | "draft" | "inactive";
@@ -37,11 +38,13 @@ export function AgentWorkspace({
   userId,
   properties,
   onNavigate,
+  workspaceRole,
 }: {
   client: TrueStaySupabaseClient;
   userId: string;
   properties: ManagedPropertyItem[];
   onNavigate: NavigationHandler;
+  workspaceRole: "agent" | "landlord";
 }) {
   const [listings, setListings] = useState<ManagedPropertyItem[]>(properties);
   const [mediaByProperty, setMediaByProperty] = useState<Record<string, ManagedPropertyMedia[]>>({});
@@ -294,7 +297,8 @@ export function AgentWorkspace({
         )}
       </section>
 
-      <AgentCRM client={client} userId={userId} properties={listings} />
+      <InspectionActivityWorkspace client={client} userId={userId} />
+      {workspaceRole === "agent" && <AgentCRM client={client} userId={userId} properties={listings} />}
     </>
   );
 }

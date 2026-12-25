@@ -1,3 +1,5 @@
+> **Superseded:** this document records the earlier inspection workflow and Flutterwave-disabled payment state. For the current EscrowPay integration, fee-availability switch, QR camera scanner, GPS proximity verification and manager workspace, use [`../../../docs/ESCROWPAY-INSPECTION-INTEGRATION.md`](../../../docs/ESCROWPAY-INSPECTION-INTEGRATION.md).
+
 # TrueStay inspection booking, fixed platform fee and QR confirmation
 
 ## Confirmed commercial rule

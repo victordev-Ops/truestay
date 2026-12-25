@@ -113,4 +113,4 @@ The initial Supabase database slice is applied to the hosted project. The web an
 
 ## Inspection booking workflow
 
-See [`INSPECTION-PRODUCTION-IMPLEMENTATION.md`](./INSPECTION-PRODUCTION-IMPLEMENTATION.md) for the tenant booking, manager decision, fixed ₦1,000 TrueStay fee, Flutterwave-gated payment, attendance verification, GPS privacy, and remaining production blockers. Live payments and settlement are disabled by default.
+See [`docs/ESCROWPAY-INSPECTION-INTEGRATION.md`](./docs/ESCROWPAY-INSPECTION-INTEGRATION.md) for the tenant booking, inspection-fee availability, fixed ₦1,000 TrueStay commission, EscrowPay funding/release, signed webhooks, QR/GPS verification, and production setup requirements. EscrowPay payments remain disabled until provider credentials, party mappings, webhook registration, sandbox UAT, and payout readiness are configured.

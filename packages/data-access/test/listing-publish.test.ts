@@ -187,6 +187,29 @@ function createMockClient(options: MockOptions = {}) {
       }),
     },
     from: makeQuery,
+    rpc: async (functionName: string, args: Record<string, unknown>) => {
+      events.push(`rpc.${functionName}`);
+
+      if (functionName !== "set_property_inspection_fee_config") {
+        return {
+          data: null,
+          error: { message: `Unexpected RPC: ${functionName}` },
+        };
+      }
+
+      if (
+        args._property_id !== "property-id" ||
+        typeof args._available !== "boolean" ||
+        typeof args._fee_minor !== "number"
+      ) {
+        return {
+          data: null,
+          error: { message: "Invalid inspection fee RPC arguments" },
+        };
+      }
+
+      return { data: null, error: null };
+    },
     storage: {
       from(bucket: string) {
         return {

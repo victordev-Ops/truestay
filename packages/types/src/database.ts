@@ -653,6 +653,8 @@ export type Database = {
           tenant_confirmed_at: string | null;
           dispute_reason: string | null;
           settlement_state: string;
+          gps_verified_at: string | null; gps_verified_by: string | null; gps_distance_m: number | null; gps_accuracy_m: number | null;
+          escrowpay_transaction_id: string | null; escrowpay_funded_minor: number | null; escrowpay_agent_payout_completed_at: string | null; escrowpay_platform_payout_completed_at: string | null; availability_end_at: string | null; manager_message: string | null;
         };
         Insert: {
           id?: string;
@@ -671,6 +673,7 @@ export type Database = {
           payment_state?: string; payment_reference?: string | null; payment_verified_at?: string | null;
           qr_token_hash?: string | null; qr_expires_at?: string | null; qr_scanned_at?: string | null; qr_scanned_by?: string | null;
           agent_confirmed_at?: string | null; tenant_confirmed_at?: string | null; dispute_reason?: string | null; settlement_state?: string;
+          gps_verified_at?: string | null; gps_verified_by?: string | null; gps_distance_m?: number | null; gps_accuracy_m?: number | null; escrowpay_transaction_id?: string | null; escrowpay_funded_minor?: number | null; availability_end_at?: string | null; manager_message?: string | null;
         };
         Update: {
           client_id?: string | null; property_id?: string | null; client_name?: string; property_label?: string | null;
@@ -679,6 +682,7 @@ export type Database = {
           platform_fee_minor?: number; total_due_minor?: number | null; currency?: string; payment_state?: string; payment_reference?: string | null;
           payment_verified_at?: string | null; qr_token_hash?: string | null; qr_expires_at?: string | null; qr_scanned_at?: string | null;
           qr_scanned_by?: string | null; agent_confirmed_at?: string | null; tenant_confirmed_at?: string | null; dispute_reason?: string | null; settlement_state?: string;
+          gps_verified_at?: string | null; gps_verified_by?: string | null; gps_distance_m?: number | null; gps_accuracy_m?: number | null; escrowpay_transaction_id?: string | null; escrowpay_funded_minor?: number | null; availability_end_at?: string | null; manager_message?: string | null;
         };
         Relationships: [];
       };
@@ -885,9 +889,13 @@ export type Database = {
         }[];
       };
       create_tenant_inspection_request: { Args: { _property_id: string; _scheduled_at: string; _notes?: string | null }; Returns: Database["public"]["Tables"]["inspection_bookings"]["Row"]; };
+      create_tenant_inspection_request_v2: { Args: { _property_id: string; _available_from: string; _available_until: string; _notes?: string | null }; Returns: Database["public"]["Tables"]["inspection_bookings"]["Row"]; };
       set_property_inspection_fee: { Args: { _property_id: string; _fee_minor: number }; Returns: undefined; };
+      set_property_inspection_fee_config: { Args: { _property_id: string; _available: boolean; _fee_minor: number }; Returns: undefined; };
       get_public_inspection_fee: { Args: { _property_id: string }; Returns: number | null; };
+      get_public_inspection_fee_config: { Args: { _property_id: string }; Returns: Json; };
       decide_tenant_inspection_request: { Args: { _booking_id: string; _decision: string; _proposed_at?: string | null }; Returns: Database["public"]["Tables"]["inspection_bookings"]["Row"]; };
+      decide_tenant_inspection_request_v2: { Args: { _booking_id: string; _decision: string; _proposed_at?: string | null; _manager_message?: string | null }; Returns: Database["public"]["Tables"]["inspection_bookings"]["Row"]; };
       accept_proposed_inspection_time: { Args: { _booking_id: string }; Returns: Database["public"]["Tables"]["inspection_bookings"]["Row"]; };
       mark_inspection_qr_scanned: { Args: { _booking_id: string; _agent_user_id: string }; Returns: Database["public"]["Tables"]["inspection_bookings"]["Row"]; };
       confirm_inspection_attendance: { Args: { _booking_id: string }; Returns: Database["public"]["Tables"]["inspection_bookings"]["Row"]; };

@@ -349,9 +349,9 @@ export function DashboardClient() {
             </div>
           </section>
 
-          {activeRole === "agent" && authUserId && authClient ? (
+          {(activeRole === "agent" || activeRole === "landlord") && authUserId && authClient ? (
             <div className="section-inner ws-main">
-              <AgentWorkspace client={authClient} userId={authUserId} properties={properties} />
+              <AgentWorkspace client={authClient} userId={authUserId} properties={properties} workspaceRole={activeRole} />
             </div>
           ) : (
           <div className="section-inner ws-main">

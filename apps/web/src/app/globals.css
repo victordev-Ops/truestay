@@ -4718,3 +4718,10 @@ button.acct-row:hover { background: #1b1b1f; }
 .lf-location-suggestion, .m-lf-location-suggestion { display:block; width:100%; padding:10px 12px; text-align:left; border:1px solid var(--border, #dce2e8); border-radius:10px; background:var(--surface, #fff); color:inherit; }
 .lf-location-suggestion strong, .m-lf-location-suggestion strong { display:block; font-size:13px; }
 .lf-location-suggestion span, .m-lf-location-suggestion span { display:block; margin-top:3px; font-size:11px; opacity:.72; }
+
+/* Escrow inspection QR camera scanner */
+.inspection-qr-scanner { position:fixed; inset:0; z-index:900; display:grid; place-items:center; padding:16px; background:rgba(8,18,32,.82); }
+.inspection-qr-scanner-card { display:grid; gap:12px; width:min(100%,520px); padding:18px; border-radius:18px; background:#fff; color:#172033; }
+.inspection-qr-video { display:block; width:100%; max-height:65svh; object-fit:cover; border-radius:12px; background:#101820; }
+.lf-checkbox-row { display:flex; align-items:center; gap:9px; margin:10px 0; color:var(--navy); font-size:13px; font-weight:600; }
+.lf-checkbox-row input { width:18px; height:18px; accent-color:var(--navy); }

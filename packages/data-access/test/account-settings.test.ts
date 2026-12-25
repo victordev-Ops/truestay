@@ -360,7 +360,7 @@ test("shared role capabilities switch cleanly between tenant, agent, landlord an
 
   assert.equal(roleWorkspaceInfo("agent").eyebrow, "AGENT WORKSPACE");
   assert.equal(roleWorkspaceInfo("landlord").eyebrow, "LANDLORD WORKSPACE");
-  assert.ok(getRoleCapabilities("agent").some((c) => c.status === "planned" && c.id === "manage_inspection_requests"));
+  assert.ok(getRoleCapabilities("agent").some((c) => c.status === "live" && c.id === "manage_inspection_requests"));
   assert.ok(getRoleCapabilities("landlord").some((c) => c.status === "planned" && c.id === "manage_rent_and_payments"));
 });
 

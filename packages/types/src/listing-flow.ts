@@ -57,6 +57,8 @@ export interface ListingDraft {
   toilets: string;
   expectedRent: string;
   maintenance: string;
+  inspectionFeeAvailable: boolean;
+  inspectionFee: string;
   additionalFees: AdditionalFeeDraft[];
   amenities: string[];
   declarationAccepted: boolean;
@@ -379,6 +381,8 @@ export function createEmptyListingDraft(): ListingDraft {
     toilets: "",
     expectedRent: "",
     maintenance: "",
+    inspectionFeeAvailable: false,
+    inspectionFee: "",
     additionalFees: [],
     amenities: [],
     declarationAccepted: false,

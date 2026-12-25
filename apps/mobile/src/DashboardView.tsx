@@ -341,13 +341,14 @@ export function DashboardView({
         </div>
       </section>
 
-      {activeRole === "agent" && authUserId && client ? (
+      {(activeRole === "agent" || activeRole === "landlord") && authUserId && client ? (
         <div className="section-inner ws-main">
           <AgentWorkspace
             client={client}
             userId={authUserId}
             properties={properties}
             onNavigate={onNavigate}
+            workspaceRole={activeRole}
           />
         </div>
       ) : (

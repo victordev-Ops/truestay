@@ -32,6 +32,7 @@ import {
   type InspectionBookingStatus,
 } from "@truestay/types";
 import { CustomSelect } from "@/components/custom-select";
+import { InspectionActivityWorkspace } from "@/components/inspection-activity-workspace";
 import {
   ArrowRightIcon,
   CheckShieldIcon,
@@ -112,10 +113,12 @@ export function AgentWorkspace({
   client,
   userId,
   properties,
+  workspaceRole,
 }: {
   client: TrueStaySupabaseClient;
   userId: string;
   properties: ManagedPropertyItem[];
+  workspaceRole: "agent" | "landlord";
 }) {
   const [listings, setListings] = useState<ManagedPropertyItem[]>(properties);
   const [mediaByProperty, setMediaByProperty] = useState<Record<string, ManagedPropertyMedia[]>>({});
@@ -206,6 +209,7 @@ export function AgentWorkspace({
   }, [client, propertyIdsKey]);
 
   const loadCrm = useCallback(async () => {
+    if (workspaceRole !== "agent") { setCrmLoading(false); return; }
     setCrmLoading(true);
     setCrmError("");
     try {
@@ -225,7 +229,7 @@ export function AgentWorkspace({
     } finally {
       setCrmLoading(false);
     }
-  }, [client, userId]);
+  }, [client, userId, workspaceRole]);
 
   useEffect(() => {
     void loadCrm();
@@ -693,7 +697,9 @@ export function AgentWorkspace({
         )}
       </section>
 
-      <section className="ws-section" id="agent-clients" aria-labelledby="agent-clients-title">
+      <InspectionActivityWorkspace client={client} userId={userId} />
+
+      <section className="ws-section" id="agent-clients" aria-labelledby="agent-clients-title" hidden={workspaceRole !== "agent"}>
         <div className="ws-section-head">
           <div>
             <p className="eyebrow">CLIENT MANAGEMENT</p>
@@ -979,7 +985,7 @@ export function AgentWorkspace({
         )}
       </section>
 
-      <section className="ws-section" id="agent-inspections" aria-labelledby="agent-inspections-title">
+      <section className="ws-section" id="agent-inspections" aria-labelledby="agent-inspections-title" hidden={workspaceRole !== "agent"}>
         <div className="ws-section-head">
           <div>
             <p className="eyebrow">INSPECTION BOOKINGS</p>

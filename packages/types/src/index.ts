@@ -1,7 +1,7 @@
 // TrueStay shared application types.
 // Database row types live in ./database.ts and are generated from the schema.
 
-export type { Database, Json } from "./database";
+export type { Database, Json } from "./database.ts";
 
 export type UserRole =
   | "tenant"
@@ -206,7 +206,7 @@ export const ROLE_WORKSPACES: Record<UserRole, RoleWorkspaceInfo> = {
       {
         id: "book_inspections",
         label: "Inspection bookings & QR check-in",
-        description: "Request inspection times, agree schedules, verify attendance and raise disputes. Flutterwave collection and payout remain disabled pending provider approval.",
+        description: "Request inspection times, agree schedules, verify QR and GPS attendance, and settle eligible inspection payments through EscrowPay after both parties confirm.",
         status: "live",
       },
       {
@@ -666,5 +666,5 @@ export {
   inspectionTotalMinor,
   isInspectionQrEligible,
   isInspectionSettlementReviewReady,
-} from "./inspection-workflow";
-export type { InspectionPaymentState, InspectionWorkflowState } from "./inspection-workflow";
+} from "./inspection-workflow.ts";
+export type { InspectionPaymentState, InspectionWorkflowState } from "./inspection-workflow.ts";

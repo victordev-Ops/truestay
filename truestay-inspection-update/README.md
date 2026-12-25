@@ -1,3 +1,5 @@
+> Legacy reference patch. The current implementation target is documented in [`../docs/ESCROWPAY-INSPECTION-INTEGRATION.md`](../../docs/ESCROWPAY-INSPECTION-INTEGRATION.md). The older files in this folder describe the earlier Flutterwave-gated/no-provider state and are not the current payment implementation.
+
 # TrueStay inspection and property-location update
 
 This package contains a database/edge-function foundation for the inspection booking workflow plus a detailed end-to-end specification for property GPS pinning, privacy, inspections, QR verification, payment and release.
