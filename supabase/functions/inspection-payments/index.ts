@@ -28,6 +28,9 @@ async function escrowRequest(path: string, method: string, body?: unknown, idemp
   return payload.data ?? payload;
 }
 
+const isUuid = (value: string) => /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(value);
+const isSafeMinor = (value: unknown): value is number => typeof value === "number" && Number.isSafeInteger(value) && value >= 0 && value <= 100_000_000_000;
+
 Deno.serve(async (req) => {
   if (req.method === "OPTIONS") return new Response("ok", { headers: corsHeaders });
   if (req.method !== "POST") return reply({ error: "Method not allowed" }, 405);
@@ -47,8 +50,9 @@ Deno.serve(async (req) => {
   if (authError || !auth.user) return reply({ error: "Invalid session" }, 401);
 
   try {
-    const { bookingId } = await req.json() as { bookingId?: string };
-    if (!bookingId) return reply({ error: "bookingId is required" }, 400);
+    const body = await req.json().catch(() => ({})) as { bookingId?: string };
+    const bookingId = typeof body.bookingId === "string" ? body.bookingId : "";
+    if (!isUuid(bookingId)) return reply({ error: "A valid bookingId is required" }, 400);
     const { data: booking, error: bookingError } = await admin.from("inspection_bookings")
       .select("id,tenant_user_id,agent_user_id,property_id,workflow_state,payment_state,total_due_minor,agent_fee_minor,platform_fee_minor,currency,property_label,escrowpay_transaction_id")
       .eq("id", bookingId).single();
@@ -58,23 +62,38 @@ Deno.serve(async (req) => {
     const total = Number(booking.total_due_minor ?? 0);
     const managerFee = Number(booking.agent_fee_minor ?? 0);
     const platformFee = Number(booking.platform_fee_minor ?? 100000);
-    if (!Number.isSafeInteger(total) || total < 100000 || total !== managerFee + platformFee || platformFee !== 100000) return reply({ error: "The inspection amount is invalid. Please contact support." }, 409);
+    if (!isSafeMinor(total) || !isSafeMinor(managerFee) || !isSafeMinor(platformFee) || total < 100000 || total !== managerFee + platformFee || platformFee !== 100000) return reply({ error: "The inspection amount is invalid. Please contact support." }, 409);
+    if (booking.currency !== "NGN") return reply({ error: "Only NGN inspection payments are supported." }, 409);
 
-    const { data: existing } = await admin.from("inspection_payment_intents")
-      .select("id,status,checkout_url,provider_reference,provider_transaction_id")
+    // Reuse an existing valid pending checkout for this booking (idempotent retry).
+    const { data: existing, error: existingError } = await admin.from("inspection_payment_intents")
+      .select("id,status,checkout_url,provider_reference,provider_transaction_id,amount_minor")
       .eq("booking_id", bookingId).eq("provider", "escrowpay").eq("status", "pending")
       .order("created_at", { ascending: false }).limit(1).maybeSingle();
-    if (existing?.checkout_url) return reply({ checkoutUrl: existing.checkout_url, reference: existing.provider_reference });
+    if (existingError) throw existingError;
+    if (existing?.checkout_url && existing.provider_transaction_id && Number(existing.amount_minor) === total) {
+      return reply({ checkoutUrl: existing.checkout_url, reference: existing.provider_reference, reused: true });
+    }
 
-    const { data: tenantLink } = await admin.from("escrowpay_party_links")
+    const { data: tenantLink, error: tenantLinkError } = await admin.from("escrowpay_party_links")
       .select("party_id,party_status").eq("user_id", auth.user.id).maybeSingle();
+    if (tenantLinkError) throw tenantLinkError;
     if (!tenantLink?.party_id || tenantLink.party_status !== "verified") return reply({ error: "Your EscrowPay identity setup is incomplete. Please contact TrueStay support." }, 409);
+
+    const { data: platformLink, error: platformLinkError } = await admin.from("escrowpay_party_links")
+      .select("party_id,payout_account_id,party_status,payout_account_status")
+      .eq("party_id", platformPartyId).maybeSingle();
+    if (platformLinkError) throw platformLinkError;
+    if (!platformLink?.party_id || platformLink.party_status !== "verified" || platformLink.payout_account_id !== platformPayoutAccountId || platformLink.payout_account_status !== "verified") {
+      return reply({ error: "TrueStay payment receiving account is not ready. Please contact support." }, 503);
+    }
 
     let beneficiaries: Array<{ party_id: string; amount_minor: number; payout_account_id: string }> = [];
     if (managerFee > 0) {
-      const { data: managerLink } = await admin.from("escrowpay_party_links")
+      const { data: managerLink, error: managerLinkError } = await admin.from("escrowpay_party_links")
         .select("party_id,payout_account_id,party_status,payout_account_status")
         .eq("user_id", booking.agent_user_id).maybeSingle();
+      if (managerLinkError) throw managerLinkError;
       if (!managerLink?.party_id || managerLink.party_status !== "verified" || !managerLink.payout_account_id || managerLink.payout_account_status !== "verified") {
         return reply({ error: "The listing manager has not completed EscrowPay recipient verification. The tenant cannot be charged until this is resolved." }, 409);
       }
@@ -82,9 +101,29 @@ Deno.serve(async (req) => {
         { party_id: managerLink.party_id, amount_minor: managerFee, payout_account_id: managerLink.payout_account_id },
         { party_id: platformPartyId, amount_minor: platformFee, payout_account_id: platformPayoutAccountId },
       ];
+    } else {
+      // No manager fee: TrueStay is the sole beneficiary and still needs a verified payout account.
+      beneficiaries = [];
     }
 
     const reference = `TS-INSP-${bookingId.replaceAll("-", "").slice(0, 24)}`;
+    // Concurrency guard: only one process may move this booking from unpaid -> pending.
+    const { data: lockBooking, error: lockError } = await admin.from("inspection_bookings")
+      .update({ payment_state: "pending", payment_reference: reference, updated_at: new Date().toISOString() })
+      .eq("id", bookingId).eq("workflow_state", "accepted_awaiting_payment").eq("payment_state", "unpaid")
+      .select("id").maybeSingle();
+    if (lockError) throw lockError;
+    if (!lockBooking) {
+      const { data: raced } = await admin.from("inspection_payment_intents")
+        .select("checkout_url,provider_reference,amount_minor,provider_transaction_id")
+        .eq("booking_id", bookingId).eq("provider", "escrowpay").eq("status", "pending")
+        .order("created_at", { ascending: false }).limit(1).maybeSingle();
+      if (raced?.checkout_url && raced.provider_transaction_id && Number(raced.amount_minor) === total) {
+        return reply({ checkoutUrl: raced.checkout_url, reference: raced.provider_reference, reused: true });
+      }
+      return reply({ error: "A payment attempt is already in progress. Refresh and try again." }, 409);
+    }
+
     const transactionBody: Record<string, unknown> = {
       type: "standard",
       amount_minor: total,
@@ -98,12 +137,15 @@ Deno.serve(async (req) => {
       payout_preference: "automatic",
     };
     if (managerFee > 0) transactionBody.beneficiaries = beneficiaries;
-    else transactionBody.beneficiary = { party_id: platformPartyId };
+    else transactionBody.beneficiary = { party_id: platformPartyId, payout_account_id: platformPayoutAccountId };
 
     const created = await escrowRequest("/transactions", "POST", transactionBody, `${reference}-create`);
     const transactionId = String(created.id ?? created.transaction_id ?? "");
     const version = Number(created.version);
-    if (!transactionId || !Number.isSafeInteger(version) || version < 1) throw new Error("EscrowPay did not return a valid transaction ID and version.");
+    if (!transactionId || !Number.isSafeInteger(version) || version < 1) {
+      await admin.from("inspection_bookings").update({ payment_state: "unpaid", updated_at: new Date().toISOString() }).eq("id", bookingId).eq("payment_state", "pending").is("escrowpay_transaction_id", null);
+      throw new Error("EscrowPay did not return a valid transaction.");
+    }
 
     await escrowRequest(`/transactions/${encodeURIComponent(transactionId)}/activate`, "POST", { version }, `${reference}-activate`);
     const checkout = await escrowRequest(`/transactions/${encodeURIComponent(transactionId)}/checkout-sessions`, "POST", {
@@ -111,8 +153,11 @@ Deno.serve(async (req) => {
       success_url: `${appUrl.replace(/\/$/, "")}/inspection/payment-return?booking=${encodeURIComponent(bookingId)}`,
       cancel_url: `${appUrl.replace(/\/$/, "")}/inspection/payment-return?booking=${encodeURIComponent(bookingId)}&cancelled=1`,
     }, `${reference}-checkout`);
-    const checkoutUrl = String(checkout.hosted_url ?? "");
-    if (!checkoutUrl) throw new Error("EscrowPay did not return a hosted checkout URL.");
+    const checkoutUrl = String(checkout.hosted_url ?? checkout.url ?? "");
+    if (!checkoutUrl) {
+      await admin.from("inspection_bookings").update({ payment_state: "unpaid", updated_at: new Date().toISOString() }).eq("id", bookingId).eq("payment_state", "pending").is("escrowpay_transaction_id", null);
+      throw new Error("EscrowPay did not return a hosted checkout URL.");
+    }
 
     const { error: insertError } = await admin.from("inspection_payment_intents").insert({
       booking_id: bookingId,
@@ -126,21 +171,33 @@ Deno.serve(async (req) => {
       provider_payload: { transaction_id: transactionId, checkout_session_id: checkout.id ?? null, provider: "escrowpay" },
     });
     if (insertError?.code === "23505") {
-      const { data: racedIntent } = await admin.from("inspection_payment_intents").select("checkout_url,provider_reference").eq("provider_reference", reference).maybeSingle();
-      if (racedIntent?.checkout_url) return reply({ checkoutUrl: racedIntent.checkout_url, reference: racedIntent.provider_reference, provider: "escrowpay" });
+      const { data: racedIntent } = await admin.from("inspection_payment_intents").select("checkout_url,provider_reference,amount_minor,provider_transaction_id").eq("provider_reference", reference).maybeSingle();
+      if (racedIntent?.checkout_url && racedIntent.provider_transaction_id) {
+        await admin.from("inspection_bookings").update({ payment_state: "pending", payment_reference: racedIntent.provider_reference, escrowpay_transaction_id: racedIntent.provider_transaction_id, updated_at: new Date().toISOString() }).eq("id", bookingId);
+        return reply({ checkoutUrl: racedIntent.checkout_url, reference: racedIntent.provider_reference, provider: "escrowpay", reused: true });
+      }
     }
-    if (insertError) throw insertError;
+    if (insertError) {
+      // Provider transaction may already exist. Keep booking pending with transaction id for reconciliation; do not create a duplicate.
+      await admin.from("inspection_bookings").update({ payment_state: "pending", payment_reference: reference, escrowpay_transaction_id: transactionId, updated_at: new Date().toISOString() }).eq("id", bookingId);
+      await admin.from("inspection_booking_events").insert({ booking_id: bookingId, actor_user_id: auth.user.id, event_type: "payment_intent_persist_failed", event_data: { provider: "escrowpay", reference, transaction_id: transactionId, amount_minor: total } });
+      throw insertError;
+    }
     const { error: updateError } = await admin.from("inspection_bookings").update({
       payment_state: "pending",
       payment_reference: reference,
       escrowpay_transaction_id: transactionId,
       updated_at: new Date().toISOString(),
     }).eq("id", bookingId);
-    if (updateError) throw updateError;
-    await admin.from("inspection_booking_events").insert({ booking_id: bookingId, actor_user_id: auth.user.id, event_type: "payment_pending", event_data: { provider: "escrowpay", reference, transaction_id: transactionId, amount_minor: total, channel: "bank_transfer" } });
+    if (updateError) {
+      await admin.from("inspection_booking_events").insert({ booking_id: bookingId, actor_user_id: auth.user.id, event_type: "payment_booking_update_failed", event_data: { provider: "escrowpay", reference, transaction_id: transactionId } });
+      throw updateError;
+    }
+    const { error: eventError } = await admin.from("inspection_booking_events").insert({ booking_id: bookingId, actor_user_id: auth.user.id, event_type: "payment_pending", event_data: { provider: "escrowpay", reference, transaction_id: transactionId, amount_minor: total, channel: "bank_transfer" } });
+    if (eventError) console.error("inspection payment event insert failed", eventError);
     return reply({ checkoutUrl, reference, provider: "escrowpay", channel: "bank_transfer" });
   } catch (error) {
     console.error("inspection EscrowPay initialization failed", error);
-    return reply({ error: error instanceof Error ? error.message : "Unable to initialize EscrowPay checkout." }, 502);
+    return reply({ error: "Unable to initialize EscrowPay checkout. Please try again or contact support." }, 502);
   }
 });

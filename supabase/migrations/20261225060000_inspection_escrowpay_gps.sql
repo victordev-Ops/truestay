@@ -28,6 +28,11 @@ alter table public.inspection_bookings add constraint inspection_bookings_total_
 create unique index if not exists inspection_bookings_escrowpay_transaction_uidx
   on public.inspection_bookings(escrowpay_transaction_id) where escrowpay_transaction_id is not null;
 
+-- Prevent duplicate pending EscrowPay checkout intents for the same booking.
+create unique index if not exists inspection_payment_intents_pending_booking_uidx
+  on public.inspection_payment_intents(booking_id)
+  where provider = 'escrowpay' and status = 'pending';
+
 -- Provider-side identity/payout references only. Raw NIN/BVN and bank account numbers must never be stored here.
 create table if not exists public.escrowpay_party_links (
   user_id uuid primary key references public.profiles(id) on delete cascade,
@@ -346,3 +351,6 @@ comment on column public.inspection_bookings.platform_fee_minor is 'Fixed TrueSt
 comment on column public.inspection_bookings.settlement_state is 'EscrowPay settlement state; paid is set only after required provider payout-completed webhooks.';
 comment on column public.inspection_bookings.gps_distance_m is 'Server-calculated distance from the private property pin at verification time; raw device coordinates are not retained.';
 comment on table public.escrowpay_party_links is 'Server-managed EscrowPay party and verified payout-account references. Never store raw KYC or bank details.';
+
+-- Ensure public property discovery view runs as the querying role (not definer), preserving existing RLS/column grants.
+alter view public.public_properties set (security_invoker = true);
