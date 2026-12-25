@@ -287,7 +287,6 @@ export function PropertyDetailView({
           </article>
 
           <aside className="detail-side">
-</div>
 
             <button type="button" className="btn btn-primary" onClick={onPostProperty}>
               <PlusIcon width={16} height={16} />

@@ -760,6 +760,9 @@ export type Database = {
           created_at: string;
           authorization_status: Database["public"]["Enums"]["authorization_status"];
           maintenance_fee_minor: number | null;
+          rent_period: "monthly" | "yearly";
+          last_updated_at: string;
+          poster_type: "agent" | "landlord";
         };
         Relationships: [];
       };
