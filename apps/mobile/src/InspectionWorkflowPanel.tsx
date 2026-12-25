@@ -17,6 +17,7 @@ export function InspectionWorkflowPanel({ client, propertyId, propertyTitle }: {
   const [feeInput, setFeeInput] = useState("");
   const [scheduledAt, setScheduledAt] = useState("");
   const [notes, setNotes] = useState("");
+  const [modalOpen, setModalOpen] = useState(false);
   const [tenantRows, setTenantRows] = useState<InspectionBookingRow[]>([]);
   const [exactAddress, setExactAddress] = useState("");
   const [exactCoordinates, setExactCoordinates] = useState<{ latitude: number; longitude: number } | null>(null);
@@ -65,6 +66,7 @@ export function InspectionWorkflowPanel({ client, propertyId, propertyTitle }: {
     event.preventDefault(); if (!client || !scheduledAt) return;
     await perform(() => requestTenantInspection(client, { propertyId, scheduledAt, notes }), "Your inspection request has been sent.");
     setNotes("");
+    setModalOpen(false);
   }
 
   async function saveFee(event: FormEvent) {
@@ -78,10 +80,16 @@ export function InspectionWorkflowPanel({ client, propertyId, propertyTitle }: {
   return <section className="inspection-mobile-panel">
     <span className="inspection-mobile-eyebrow">PROPERTY VISIT</span><h2>Book an inspection</h2><p>Request a visit for {propertyTitle}. The property manager must accept your preferred time before payment.</p>
     {!userId ? <p>Sign in to request or manage an inspection.</p> : <>
+      <button type="button" className="btn btn-primary inspection-mobile-open" onClick={() => setModalOpen(true)}>Book an Inspection</button>
+      {modalOpen && <div className="inspection-modal-backdrop" role="presentation" onMouseDown={(event) => { if (event.target === event.currentTarget) setModalOpen(false); }}>
+        <section className="inspection-modal-card" role="dialog" aria-modal="true" aria-labelledby="inspection-mobile-modal-title">
+          <div className="inspection-modal-heading"><h3 id="inspection-mobile-modal-title">Book an Inspection</h3><button type="button" className="btn btn-secondary" onClick={() => setModalOpen(false)}>Close</button></div>
       <form onSubmit={submit} className="inspection-mobile-form"><label>Preferred date and time<input type="datetime-local" required value={scheduledAt} min={new Date(Date.now()+60000).toISOString().slice(0,16)} onChange={(e) => setScheduledAt(e.target.value)} /></label><label>Note (optional)<textarea value={notes} maxLength={1000} onChange={(e) => setNotes(e.target.value)} /></label>
         <div className="inspection-mobile-fees"><span>Agent fee <strong>{fee === null ? "Not set" : naira(fee)}</strong></span><span>TrueStay platform fee <strong>₦1,000</strong></span><span>Total <strong>{fee === null ? "—" : naira(fee+100000)}</strong></span></div>
         <button className="btn btn-primary" type="submit" disabled={busy || fee === null}>Request inspection</button>
       </form>
+        </section>
+      </div>}
       {latest && <article className="inspection-mobile-card"><h3>Your request · {latest.workflow_state.replaceAll("_", " ")}</h3><p>{when(latest.scheduled_at)}</p>
         {latest.workflow_state === "proposed" && latest.proposed_scheduled_at && <><p>Proposed: {when(latest.proposed_scheduled_at)}</p><button className="btn btn-primary" disabled={busy} onClick={() => void perform(() => acceptProposedInspectionTime(client, latest.id), "New time accepted.")}>Accept proposed time</button></>}
         {latest.workflow_state === "accepted_awaiting_payment" && <><p>{naira(latest.total_due_minor ?? 0)} total, including ₦1,000 TrueStay fee.</p>{LIVE_PAYMENTS_ENABLED ? <button className="btn btn-primary" disabled={busy} onClick={() => void perform(async () => { const result = await client.functions.invoke("inspection-payments", { body: { bookingId: latest.id } }); if (result.error || !result.data?.checkoutUrl) throw new Error(result.data?.error ?? result.error?.message ?? "Checkout unavailable"); window.location.assign(result.data.checkoutUrl); }, "Opening Flutterwave checkout…")}>Pay with Flutterwave</button> : <p className="inspection-mobile-note">Flutterwave payments are disabled until credentials and settlement approval are configured. Do not send money manually.</p>}</>}

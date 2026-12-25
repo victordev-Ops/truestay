@@ -2,11 +2,9 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import {
-  CheckShieldIcon,
   ArrowRightIcon,
   MapPinIcon,
   PlusIcon,
-  ShieldIcon,
 } from "@/components/icons";
 import { formatPropertyPrice } from "@/components/property-card";
 import { SiteFooter } from "@/components/site-footer";
@@ -167,10 +165,14 @@ export default async function PropertyDetailPage({
               <h1>{property.title}</h1>
               <p className="detail-price">
                 {formatPropertyPrice(property)}
-                <span>{property.purpose === "rent" ? " / rent" : " / sale"}</span>
+                <span>{property.purpose === "rent" ? " / " + (property.rent_period ?? "monthly") : " / sale"}</span>
               </p>
+              <div className="detail-listing-meta">
+                <span>{property.poster_type === "agent" ? "Posted by agent" : "Posted by landlord"}</span>
+                <span>{property.authorization_status === "verified" ? "Verified" : "Not verified"}</span>
+                <span>Last updated {property.last_updated_at ? new Intl.DateTimeFormat("en-NG", { dateStyle: "medium", timeStyle: "short" }).format(new Date(property.last_updated_at)) : "Date unavailable"}</span>
+              </div>
               <PropertyFeeSummary property={property} fees={fees} />
-              <InspectionWorkflowPanel propertyId={property.id} propertyTitle={property.title} />
 
               <div className="detail-facts">
                 <div>
@@ -195,6 +197,7 @@ export default async function PropertyDetailPage({
                 <h2>About this property</h2>
                 <p>{property.description}</p>
               </div>
+              <InspectionWorkflowPanel propertyId={property.id} propertyTitle={property.title} />
               {amenities.length > 0 && (
                 <div className="detail-amenities">
                   <h2>Utilities &amp; amenities</h2>
@@ -213,34 +216,7 @@ export default async function PropertyDetailPage({
             </article>
 
             <aside className="detail-side">
-              <div className="detail-status">
-                <span aria-hidden="true">
-                  <CheckShieldIcon width={20} height={20} />
-                </span>
-                <div>
-                  <strong>
-                    {property.authorization_status === "verified"
-                      ? "Property authorization verified"
-                      : "Property authorization not verified"}
-                  </strong>
-                  <p>
-                    Identity verification and property authorization are reviewed separately.
-                  </p>
-                </div>
-              </div>
-
-              <div className="detail-private">
-                <span aria-hidden="true">
-                  <ShieldIcon width={20} height={20} />
-                </span>
-                <div>
-                  <strong>Private details stay protected</strong>
-                  <p>
-                    The exact address and contact details are not exposed publicly. The unlock
-                    flow is not live in this environment yet.
-                  </p>
-                </div>
-              </div>
+</div>
 
               <Link className="btn btn-primary" href="/list-property">
                 <PlusIcon width={16} height={16} />

@@ -66,24 +66,17 @@ function isInNigeria(point: Coordinates) {
   return point.lat >= 4.2 && point.lat <= 13.9 && point.lng >= 2.6 && point.lng <= 14.8;
 }
 
-async function searchNigeriaAddress(query: string): Promise<{ address: string; point: Coordinates } | null> {
-  const params = new URLSearchParams({
-    q: query,
-    format: "jsonv2",
-    limit: "5",
-    countrycodes: "ng",
-    addressdetails: "1",
-  });
+type AddressSuggestion = { address: string; point: Coordinates };
+
+async function searchNigeriaAddress(query: string): Promise<AddressSuggestion[]> {
+  const params = new URLSearchParams({ q: query, format: "jsonv2", limit: "6", countrycodes: "ng", addressdetails: "1" });
   const response = await fetch(`https://nominatim.openstreetmap.org/search?${params.toString()}`, {
     headers: { Accept: "application/json" },
   });
   if (!response.ok) throw new Error(`Address search failed (${response.status}). Please try again.`);
   const results = await response.json() as Array<{ display_name: string; lat: string; lon: string }>;
-  const result = results.find((item) => isInNigeria({ lat: Number(item.lat), lng: Number(item.lon) }));
-  return result ? {
-    address: result.display_name,
-    point: { lat: Number(result.lat), lng: Number(result.lon) },
-  } : null;
+  return results.filter((item) => isInNigeria({ lat: Number(item.lat), lng: Number(item.lon) }))
+    .map((item) => ({ address: item.display_name, point: { lat: Number(item.lat), lng: Number(item.lon) } }));
 }
 
 export function PropertyLocationPicker({
@@ -108,6 +101,7 @@ export function PropertyLocationPicker({
   const [mapStatus, setMapStatus] = useState("Loading map…");
   const [mapError, setMapError] = useState("");
   const [searching, setSearching] = useState(false);
+  const [suggestions, setSuggestions] = useState<AddressSuggestion[]>([]);
 
   useEffect(() => {
     addressChangeRef.current = onAddressChange;
@@ -139,7 +133,10 @@ export function PropertyLocationPicker({
       });
       mapInstance.current = map;
       markerInstance.current = marker;
-      window.setTimeout(() => map.invalidateSize(), 100);
+      window.requestAnimationFrame(() => map.invalidateSize());
+      const resizeObserver = typeof ResizeObserver !== "undefined" ? new ResizeObserver(() => map.invalidateSize()) : null;
+      if (resizeObserver && mapRef.current) resizeObserver.observe(mapRef.current);
+      map.on("unload", () => resizeObserver?.disconnect());
       setMapStatus("Tap the map or drag the pin to the exact property location. Search an address above.");
       setMapError("");
     }).catch((error: unknown) => {
@@ -177,13 +174,9 @@ export function PropertyLocationPicker({
     setSearching(true);
     setMapError("");
     try {
-      const result = await searchNigeriaAddress(query);
-      if (!result) {
-        setMapError("No matching Nigerian address was found. Try a nearby landmark or place the pin manually.");
-        return;
-      }
-      addressChangeRef.current(result.address);
-      applyPoint(result.point);
+      const results = await searchNigeriaAddress(query);
+      setSuggestions(results);
+      if (results.length === 0) setMapError("No matching Nigerian address was found. Try a nearby landmark or place the pin manually.");
     } catch (error) {
       setMapError(error instanceof Error ? error.message : "Address search failed.");
     } finally {
@@ -220,11 +213,16 @@ export function PropertyLocationPicker({
           value={address}
           maxLength={500}
           placeholder="Search street, estate, neighbourhood, LGA or village in Nigeria"
-          onChange={(event) => onAddressChange(event.target.value)}
+          onChange={(event) => { onAddressChange(event.target.value); setSuggestions([]); }}
           onKeyDown={(event) => { if (event.key === "Enter") { event.preventDefault(); void searchAddress(); } }}
         />
         <span className="lf-optional">Private address. Search uses OpenStreetMap's Nominatim service; manual entry is also available.</span>
       </label>
+      {suggestions.length > 0 && <div className="lf-location-suggestions" role="listbox" aria-label="Address suggestions">
+        {suggestions.map((item, index) => <button type="button" role="option" aria-selected="false" className="lf-location-suggestion" key={`${item.point.lat}-${item.point.lng}-${index}`} onClick={() => { addressChangeRef.current(item.address); applyPoint(item.point); setSuggestions([]); setMapError(""); }}>
+          <strong>{item.address}</strong><span>Choose this result and set the map pin</span>
+        </button>)}
+      </div>}
       <div className="lf-location-map-head">
         <span>{mapStatus}</span>
         <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>

@@ -4844,3 +4844,17 @@ button.hp-feature-card.hp-feature-bills { background: linear-gradient(145deg, #2
 .inspection-mobile-actions { display: flex; gap: 8px; flex-wrap: wrap; }
 .inspection-mobile-note { padding: 10px; border-radius: 8px; background: #f6f5f1; }
 .inspection-mobile-error { color: #a12620 !important; }
+
+
+/* TrueStay detail inspection modal, poster metadata and Nominatim suggestions */
+.detail-listing-meta { display:flex; flex-wrap:wrap; gap:7px 12px; margin:8px 0 14px; color:var(--muted); font-size:11px; }
+.detail-listing-meta span { padding:5px 8px; border:1px solid var(--border); border-radius:999px; background:#fff; }
+.detail-inspection-open, .inspection-mobile-open { width:100%; margin-top:8px; }
+.inspection-modal-backdrop { position:fixed; inset:0; z-index:600; display:grid; place-items:center; overflow-y:auto; padding:16px; background:rgba(15,27,45,.62); }
+.inspection-modal-card { width:min(100%,520px); max-height:min(92svh,760px); overflow-y:auto; padding:18px; border:1px solid var(--border); border-radius:18px; background:#fff; box-shadow:0 24px 70px rgba(15,27,45,.3); }
+.inspection-modal-heading { display:flex; align-items:center; justify-content:space-between; gap:12px; }
+.inspection-modal-heading h3 { margin:0; color:var(--navy); font-size:18px; }
+.lf-location-suggestions { display:grid; gap:6px; max-height:240px; overflow-y:auto; margin-top:7px; padding:6px; border:1px solid var(--border); border-radius:10px; background:#fff; }
+.lf-location-suggestion { display:grid; gap:4px; width:100%; padding:9px 10px; border:0; border-radius:8px; background:var(--cream-light); color:var(--navy); text-align:left; cursor:pointer; }
+.lf-location-suggestion strong { font-size:12px; line-height:1.4; }
+.lf-location-suggestion span { color:var(--muted); font-size:10px; }

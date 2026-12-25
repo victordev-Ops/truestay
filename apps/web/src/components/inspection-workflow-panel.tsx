@@ -30,6 +30,7 @@ export function InspectionWorkflowPanel({ propertyId, propertyTitle }: { propert
   const [feeInput, setFeeInput] = useState("");
   const [scheduledAt, setScheduledAt] = useState("");
   const [notes, setNotes] = useState("");
+  const [modalOpen, setModalOpen] = useState(false);
   const [tenantBookings, setTenantBookings] = useState<InspectionBookingRow[]>([]);
   const [managedBookings, setManagedBookings] = useState<InspectionBookingRow[]>([]);
   const [exactAddress, setExactAddress] = useState("");
@@ -84,6 +85,7 @@ export function InspectionWorkflowPanel({ propertyId, propertyTitle }: { propert
     if (!client || !scheduledAt) return;
     await run(() => requestTenantInspection(client, { propertyId, scheduledAt, notes }), "Inspection request sent to the property manager.");
     setNotes("");
+    setModalOpen(false);
   }
 
   async function saveFee(event: FormEvent) {
@@ -117,12 +119,18 @@ export function InspectionWorkflowPanel({ propertyId, propertyTitle }: { propert
   return <section className="detail-inspection-panel" aria-labelledby="inspection-panel-title">
     <div className="detail-inspection-heading"><div><span className="detail-eyebrow">PROPERTY VISIT</span><h2 id="inspection-panel-title">Book an inspection</h2><p>Request a visit for {propertyTitle}, agree on a time with the property manager, then complete your visit with a verified check-in.</p></div></div>
     {!userId ? <p className="detail-inspection-note">Sign in to request or manage an inspection.</p> : <>
+      <button type="button" className="btn btn-primary detail-inspection-open" onClick={() => setModalOpen(true)}>Book an Inspection</button>
+      {modalOpen && <div className="inspection-modal-backdrop" role="presentation" onMouseDown={(event) => { if (event.target === event.currentTarget) setModalOpen(false); }}>
+        <section className="inspection-modal-card" role="dialog" aria-modal="true" aria-labelledby="inspection-modal-title">
+          <div className="inspection-modal-heading"><h3 id="inspection-modal-title">Book an Inspection</h3><button type="button" className="btn btn-secondary" onClick={() => setModalOpen(false)}>Close</button></div>
       <form className="detail-inspection-form" onSubmit={submitRequest}>
         <label>Preferred inspection date and time<input type="datetime-local" required min={new Date(Date.now() + 60_000).toISOString().slice(0, 16)} value={scheduledAt} onChange={(e) => setScheduledAt(e.target.value)} /></label>
         <label>Note for the property manager (optional)<textarea value={notes} maxLength={1000} onChange={(e) => setNotes(e.target.value)} placeholder="Add a short note about your preferred visit." /></label>
         <div className="detail-inspection-fees"><div><span>Agent inspection fee</span><strong>{fee === null ? "Not configured" : money(fee)}</strong></div><div><span>TrueStay platform fee</span><strong>₦1,000</strong></div><div className="detail-inspection-total"><span>Total due after acceptance</span><strong>{fee === null ? "—" : money(fee + 100000)}</strong></div></div>
         <button className="btn btn-primary" disabled={busy || fee === null} type="submit">{busy ? "Please wait…" : "Request inspection"}</button>
       </form>
+        </section>
+      </div>}
       {latestTenantBooking && <div className="detail-inspection-booking"><h3>Your latest request</h3><p><strong>{latestTenantBooking.workflow_state.replaceAll("_", " ")}</strong> · {dateLabel(latestTenantBooking.scheduled_at)}</p>
         {latestTenantBooking.workflow_state === "proposed" && latestTenantBooking.proposed_scheduled_at && <><p>Alternative time: {dateLabel(latestTenantBooking.proposed_scheduled_at)}</p><button className="btn btn-primary" disabled={busy} onClick={() => void run(() => acceptProposedInspectionTime(client, latestTenantBooking.id), "Alternative inspection time accepted.")}>Accept new time</button></>}
         {latestTenantBooking.workflow_state === "accepted_awaiting_payment" && <><p>Agent fee {money(latestTenantBooking.agent_fee_minor ?? 0)} + TrueStay fee ₦1,000 = <strong>{money(latestTenantBooking.total_due_minor ?? 0)}</strong></p>{LIVE_PAYMENTS_ENABLED ? <button className="btn btn-primary" disabled={busy} onClick={() => void startPayment(latestTenantBooking.id)}>Pay securely with Flutterwave</button> : <p className="detail-inspection-note">Payments are currently disabled while Flutterwave credentials and settlement approval are pending. Do not transfer money manually for this booking.</p>}</>}
