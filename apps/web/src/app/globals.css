@@ -4701,3 +4701,20 @@ button.acct-row:hover { background: #1b1b1f; }
 .lf-location-suggestion { display:grid; gap:4px; width:100%; padding:9px 10px; border:0; border-radius:8px; background:var(--cream-light); color:var(--navy); text-align:left; cursor:pointer; }
 .lf-location-suggestion strong { font-size:12px; line-height:1.4; }
 .lf-location-suggestion span { color:var(--muted); font-size:10px; }
+
+/* Listing card metadata and inline inspection action */
+.hp-property-poster { display:flex; align-items:center; justify-content:space-between; gap:10px; flex-wrap:wrap; }
+.hp-property-poster > span:last-child { display:inline-flex; align-items:center; gap:5px; }
+.hp-property-poster .is-verified { color:var(--success, #16834a); }
+.hp-property-poster .is-unverified { color:var(--muted, #697586); }
+.hp-property-updated { margin:6px 0 0; color:var(--muted, #697586); font-size:12px; }
+.hp-card-actions { margin-top:12px; }
+.inspection-trigger-only { margin:0; padding:0; border:0; background:transparent; box-shadow:none; }
+.inspection-trigger-only .detail-inspection-heading { display:none; }
+.inspection-trigger-only .detail-inspection-open, .inspection-trigger-only .inspection-mobile-open { width:100%; margin:0; }
+.inspection-trigger-only .detail-inspection-note, .inspection-trigger-only .inspection-mobile-panel > p { margin:0 0 8px; }
+.lf-location-map, .m-lf-location-map { min-height:300px; width:100%; overflow:hidden; }
+.lf-location-suggestions, .m-lf-location-suggestions { position:relative; z-index:20; display:grid; gap:6px; margin-top:6px; max-height:240px; overflow:auto; }
+.lf-location-suggestion, .m-lf-location-suggestion { display:block; width:100%; padding:10px 12px; text-align:left; border:1px solid var(--border, #dce2e8); border-radius:10px; background:var(--surface, #fff); color:inherit; }
+.lf-location-suggestion strong, .m-lf-location-suggestion strong { display:block; font-size:13px; }
+.lf-location-suggestion span, .m-lf-location-suggestion span { display:block; margin-top:3px; font-size:11px; opacity:.72; }

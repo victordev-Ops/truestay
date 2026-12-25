@@ -223,6 +223,7 @@ export function PropertiesView({
                 <PropertyCard
                   property={property}
                   imageUrl={propertyImages[property.id]}
+                  client={client}
                   onNavigate={onNavigate}
                   key={property.id}
                 />

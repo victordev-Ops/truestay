@@ -275,6 +275,7 @@ export function HomeView({
                   amenities={propertyAmenities[property.id] ?? []}
                   saved={savedIds.includes(property.id)}
                   onToggleSave={toggleSaved}
+                  client={client}
                   onNavigate={onNavigate}
                   key={property.id}
                 />

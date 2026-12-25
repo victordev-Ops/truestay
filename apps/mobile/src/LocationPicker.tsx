@@ -58,15 +58,15 @@ function isInNigeria(point: Coordinates) {
   return point.lat >= 4.2 && point.lat <= 13.9 && point.lng >= 2.6 && point.lng <= 14.8;
 }
 
-async function searchNigeriaAddress(query: string) {
-  const params = new URLSearchParams({ q: query, format: "jsonv2", limit: "5", countrycodes: "ng", addressdetails: "1" });
+async function searchNigeriaAddress(query: string): Promise<Array<{ address: string; point: Coordinates }>> {
+  const params = new URLSearchParams({ q: query, format: "jsonv2", limit: "6", countrycodes: "ng", addressdetails: "1" });
   const response = await fetch(`https://nominatim.openstreetmap.org/search?${params.toString()}`, {
     headers: { Accept: "application/json" },
   });
   if (!response.ok) throw new Error(`Address search failed (${response.status}). Please try again.`);
   const results = await response.json() as Array<{ display_name: string; lat: string; lon: string }>;
-  const found = results.find((item) => isInNigeria({ lat: Number(item.lat), lng: Number(item.lon) }));
-  return found ? { address: found.display_name, point: { lat: Number(found.lat), lng: Number(found.lon) } } : null;
+  return results.filter((item) => isInNigeria({ lat: Number(item.lat), lng: Number(item.lon) }))
+    .map((item) => ({ address: item.display_name, point: { lat: Number(item.lat), lng: Number(item.lon) } }));
 }
 
 export function LocationPicker({
@@ -85,9 +85,12 @@ export function LocationPicker({
   const addressChangeRef = useRef(onAddressChange);
   const coordinatesChangeRef = useRef(onCoordinatesChange);
   const lastSearchAt = useRef(0);
+  const selectedSuggestion = useRef("");
+  const resizeObserverRef = useRef<ResizeObserver | null>(null);
   const [mapError, setMapError] = useState("");
   const [mapReady, setMapReady] = useState(false);
   const [searching, setSearching] = useState(false);
+  const [suggestions, setSuggestions] = useState<Array<{ address: string; point: Coordinates }>>([]);
 
   useEffect(() => {
     addressChangeRef.current = onAddressChange;
@@ -117,7 +120,9 @@ export function LocationPicker({
       });
       mapInstance.current = map;
       markerInstance.current = marker;
-      window.setTimeout(() => map.invalidateSize(), 100);
+      window.setTimeout(() => map.invalidateSize(), 150);
+      resizeObserverRef.current = typeof ResizeObserver !== "undefined" && mapRef.current ? new ResizeObserver(() => map.invalidateSize()) : null;
+      if (resizeObserverRef.current && mapRef.current) resizeObserverRef.current.observe(mapRef.current);
       setMapReady(true);
       setMapError("");
     }).catch((error: unknown) => {
@@ -125,6 +130,8 @@ export function LocationPicker({
     });
     return () => {
       active = false;
+      resizeObserverRef.current?.disconnect();
+      resizeObserverRef.current = null;
       createdMap?.remove();
       mapInstance.current = null;
       markerInstance.current = null;
@@ -142,21 +149,15 @@ export function LocationPicker({
   async function searchAddress() {
     const query = address.trim();
     if (query.length < 3) { setMapError("Enter at least 3 characters to search."); return; }
-    if (Date.now() - lastSearchAt.current < 1100) {
-      setMapError("Please wait a moment before searching again.");
-      return;
-    }
+    if (Date.now() - lastSearchAt.current < 1100) { setMapError("Please wait a moment before searching again."); return; }
     lastSearchAt.current = Date.now();
-    setSearching(true);
-    setMapError("");
+    setSearching(true); setMapError("");
     try {
-      const result = await searchNigeriaAddress(query);
-      if (!result) { setMapError("No matching Nigerian address found. Try a landmark or place the pin manually."); return; }
-      addressChangeRef.current(result.address);
-      applyPoint(result.point);
-    } catch (error) {
-      setMapError(error instanceof Error ? error.message : "Address search failed.");
-    } finally { setSearching(false); }
+      const results = await searchNigeriaAddress(query);
+      setSuggestions(results);
+      if (!results.length) setMapError("No matching Nigerian address found. Try a landmark or place the pin manually.");
+    } catch (error) { setMapError(error instanceof Error ? error.message : "Address search failed."); }
+    finally { setSearching(false); }
   }
 
   function useMyLocation() {
@@ -190,13 +191,16 @@ export function LocationPicker({
           type="text" value={address} maxLength={500}
           placeholder="Search or enter street, estate and neighbourhood"
           autoComplete="street-address"
-          onChange={(event) => onAddressChange(event.target.value)}
+          onChange={(event) => { onAddressChange(event.target.value); setSuggestions([]); }}
           onKeyDown={(event) => { if (event.key === "Enter") { event.preventDefault(); void searchAddress(); } }}
         />
       </label>
+      {suggestions.length > 0 && <div className="m-lf-location-suggestions" role="listbox" aria-label="Address suggestions">
+        {suggestions.map((item, index) => <button type="button" role="option" aria-selected="false" className="m-lf-location-suggestion" key={`${item.point.lat}-${item.point.lng}-${index}`} onClick={() => { selectedSuggestion.current = item.address; addressChangeRef.current(item.address); applyPoint(item.point); setSuggestions([]); setMapError(""); }}><strong>{item.address}</strong><span>Choose this result and set the map pin</span></button>)}
+      </div>}
       <div className="m-lf-location-head">
         <span>{latitude !== null && longitude !== null ? `Pin selected · ${latitude.toFixed(6)}, ${longitude.toFixed(6)}` : "No map pin selected yet"}</span>
-        <button type="button" className="m-lf-location-btn" onClick={useMyLocation}>Use my location</button>
+        <div className="m-lf-location-actions"><button type="button" className="m-lf-location-btn" onClick={() => void searchAddress()} disabled={searching}>{searching ? "Searching…" : "Search address"}</button><button type="button" className="m-lf-location-btn" onClick={useMyLocation}>Use my location</button></div>
       </div>
       <div ref={mapRef} className="m-lf-location-map" role="application" aria-label="Choose the property's exact location on the OpenStreetMap map" />
       <div className="m-lf-field-grid">

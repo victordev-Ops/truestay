@@ -1,9 +1,9 @@
-import { useEffect, useState } from "react";
+import type { TrueStaySupabaseClient } from "@truestay/data-access";
+import { InspectionWorkflowPanel } from "./InspectionWorkflowPanel";
 import type { PublicProperty, PublicPropertyAmenity } from "@truestay/data-access";
 import {
   BuildingIcon,
   CheckShieldIcon,
-  CloseIcon,
   HeartIcon,
   MapPinIcon,
 } from "./icons";
@@ -18,86 +18,6 @@ export function formatPropertyPrice(property: PublicProperty): string {
   }).format(Number(property.price_minor) / 100);
 }
 
-function PublicLocationDialog({
-  property,
-  onClose,
-}: {
-  property: PublicProperty;
-  onClose: () => void;
-}) {
-  const publicMapQuery =
-    [property.area, property.city, property.state, "Nigeria"].filter(Boolean).join(", ") ||
-    "Nigeria";
-  const publicMapSrc = `https://www.google.com/maps?q=${encodeURIComponent(publicMapQuery)}&z=12&output=embed`;
-
-  useEffect(() => {
-    function onKeyDown(event: KeyboardEvent) {
-      if (event.key === "Escape") onClose();
-    }
-    document.addEventListener("keydown", onKeyDown);
-    return () => document.removeEventListener("keydown", onKeyDown);
-  }, [onClose]);
-
-  return (
-    <div
-      className="hp-location-modal"
-      role="dialog"
-      aria-modal="true"
-      aria-label={`Actual location for ${property.title}`}
-      onClick={(event) => {
-        if (event.target === event.currentTarget) onClose();
-      }}
-    >
-      <div className="hp-location-modal-card">
-        <div className="hp-location-modal-head">
-          <div>
-            <p className="hp-eyebrow">GENERAL LOCATION</p>
-            <h4>{property.title}</h4>
-          </div>
-          <button
-            type="button"
-            className="icon-button"
-            aria-label="Close location preview"
-            onClick={onClose}
-          >
-            <CloseIcon width={18} height={18} />
-          </button>
-        </div>
-        <div className="hp-location-modal-map">
-          <iframe
-            title={`Map of the general area for ${property.title}`}
-            src={publicMapSrc}
-            loading="lazy"
-            referrerPolicy="no-referrer-when-downgrade"
-          />
-        </div>
-        <dl className="hp-location-facts">
-          <div>
-            <dt>General location</dt>
-            <dd>{property.area || property.city || property.state || "Location available on request"}</dd>
-          </div>
-          <div>
-            <dt>Area</dt>
-            <dd>{property.area || "Not specified"}</dd>
-          </div>
-          <div>
-            <dt>City</dt>
-            <dd>{property.city || "Not specified"}</dd>
-          </div>
-          <div>
-            <dt>State</dt>
-            <dd>{property.state || "Not specified"}</dd>
-          </div>
-        </dl>
-        <p className="hp-location-note">
-          This preview shows only the public area, city and state. The exact property address,
-          coordinates and contact details stay private.
-        </p>
-      </div>
-    </div>
-  );
-}
-
 export function HomePropertyCard({
   property,
   saved,
@@ -105,6 +25,7 @@ export function HomePropertyCard({
   imageUrl,
   amenities = [],
   onNavigate,
+  client,
 }: {
   property: PublicProperty;
   saved: boolean;
@@ -112,8 +33,8 @@ export function HomePropertyCard({
   imageUrl?: string;
   amenities?: PublicPropertyAmenity[];
   onNavigate: NavigationHandler;
+  client: TrueStaySupabaseClient | null;
 }) {
-  const [locationOpen, setLocationOpen] = useState(false);
   const location =
     [property.area, property.city, property.state].filter(Boolean).join(", ") ||
     "Location available on request";
@@ -154,8 +75,7 @@ export function HomePropertyCard({
           </p>
           <h3>{title}</h3>
           <p className="hp-property-price">
-            {formatPropertyPrice(property)}
-            <span>{property.purpose === "rent" ? " / rent" : " / sale"}</span>
+            {formatPropertyPrice(property)}{property.purpose === "rent" ? `/${property.rent_period === "yearly" ? "year" : "month"}` : ""}
           </p>
           <p className="hp-property-meta">
             {property.bedrooms ?? "—"} beds · {property.bathrooms ?? "—"} baths ·{" "}
@@ -169,22 +89,15 @@ export function HomePropertyCard({
                 : ""}
             </p>
           )}
-          <p className="hp-property-status">
-            <CheckShieldIcon width={12} height={12} />
-            {verified ? "Authorization verified" : "Authorization not verified"}
+          <p className="hp-property-status hp-property-poster">
+            <span>{property.poster_type === "agent" ? "Agent" : "Landlord"}</span>
+            <span className={verified ? "is-verified" : "is-unverified"}><CheckShieldIcon width={12} height={12} />{verified ? "Listing verified" : property.authorization_status === "pending" ? "Listing pending" : "Listing not verified"}</span>
           </p>
+          <p className="hp-property-updated">Last updated: {new Intl.DateTimeFormat("en-NG", { dateStyle: "medium", timeStyle: "short" }).format(new Date(property.last_updated_at || property.created_at))}</p>
         </div>
       </button>
 
-      <button
-        type="button"
-        className="hp-location-action"
-        aria-haspopup="dialog"
-        onClick={() => setLocationOpen(true)}
-      >
-        <MapPinIcon width={13} height={13} />
-        Review actual location
-      </button>
+      <InspectionWorkflowPanel client={client} propertyId={property.id} propertyTitle={property.title} triggerOnly />
 
       <button
         type="button"
@@ -196,10 +109,6 @@ export function HomePropertyCard({
       >
         <HeartIcon width={17} height={17} />
       </button>
-
-      {locationOpen && (
-        <PublicLocationDialog property={property} onClose={() => setLocationOpen(false)} />
-      )}
     </article>
   );
 }
@@ -210,14 +119,15 @@ export function PropertyCard({
   imageUrl,
   amenities = [],
   onNavigate,
+  client,
 }: {
   property: PublicProperty;
   compact?: boolean;
   imageUrl?: string;
   amenities?: PublicPropertyAmenity[];
   onNavigate: NavigationHandler;
+  client: TrueStaySupabaseClient | null;
 }) {
-  const [locationOpen, setLocationOpen] = useState(false);
   const location =
     [property.area, property.city, property.state].filter(Boolean).join(", ") ||
     "Location available on request";
@@ -253,8 +163,7 @@ export function PropertyCard({
             </p>
           )}
           <p className="property-price">
-            {formatPropertyPrice(property)}
-            <span>{property.purpose === "rent" ? " / rent" : " / sale"}</span>
+            {formatPropertyPrice(property)}{property.purpose === "rent" ? `/${property.rent_period === "yearly" ? "year" : "month"}` : ""}
           </p>
           <p className="property-meta">
             {property.bedrooms ?? "—"} beds · {property.bathrooms ?? "—"} baths ·{" "}
@@ -268,24 +177,11 @@ export function PropertyCard({
                 : ""}
             </p>
           )}
-          <span className="verification-label">
-            <CheckShieldIcon width={14} height={14} />
-            {verified ? "Authorization verified" : "Authorization not verified"}
-          </span>
+          <p className="hp-property-status hp-property-poster"><span>{property.poster_type === "agent" ? "Agent" : "Landlord"}</span><span className={verified ? "is-verified" : "is-unverified"}><CheckShieldIcon width={12} height={12} />{verified ? "Listing verified" : property.authorization_status === "pending" ? "Listing pending" : "Listing not verified"}</span></p>
+          <p className="hp-property-updated">Last updated: {new Intl.DateTimeFormat("en-NG", { dateStyle: "medium", timeStyle: "short" }).format(new Date(property.last_updated_at || property.created_at))}</p>
         </div>
       </button>
-      <button
-        type="button"
-        className="hp-location-action property-location-action"
-        aria-haspopup="dialog"
-        onClick={() => setLocationOpen(true)}
-      >
-        <MapPinIcon width={13} height={13} />
-        Review actual location
-      </button>
-      {locationOpen && (
-        <PublicLocationDialog property={property} onClose={() => setLocationOpen(false)} />
-      )}
+      <InspectionWorkflowPanel client={client} propertyId={property.id} propertyTitle={property.title} triggerOnly />
     </article>
   );
 }

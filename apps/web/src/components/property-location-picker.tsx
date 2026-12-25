@@ -98,6 +98,8 @@ export function PropertyLocationPicker({
   const addressChangeRef = useRef(onAddressChange);
   const coordinatesChangeRef = useRef(onCoordinatesChange);
   const lastSearchAt = useRef(0);
+  const selectedSuggestion = useRef("");
+  const resizeObserverRef = useRef<ResizeObserver | null>(null);
   const [mapStatus, setMapStatus] = useState("Loading map…");
   const [mapError, setMapError] = useState("");
   const [searching, setSearching] = useState(false);
@@ -134,9 +136,8 @@ export function PropertyLocationPicker({
       mapInstance.current = map;
       markerInstance.current = marker;
       window.requestAnimationFrame(() => map.invalidateSize());
-      const resizeObserver = typeof ResizeObserver !== "undefined" ? new ResizeObserver(() => map.invalidateSize()) : null;
-      if (resizeObserver && mapRef.current) resizeObserver.observe(mapRef.current);
-      map.on("unload", () => resizeObserver?.disconnect());
+      resizeObserverRef.current = typeof ResizeObserver !== "undefined" ? new ResizeObserver(() => map.invalidateSize()) : null;
+      if (resizeObserverRef.current && mapRef.current) resizeObserverRef.current.observe(mapRef.current);
       setMapStatus("Tap the map or drag the pin to the exact property location. Search an address above.");
       setMapError("");
     }).catch((error: unknown) => {
@@ -146,6 +147,8 @@ export function PropertyLocationPicker({
     });
     return () => {
       active = false;
+      resizeObserverRef.current?.disconnect();
+      resizeObserverRef.current = null;
       createdMap?.remove();
       mapInstance.current = null;
       markerInstance.current = null;
@@ -219,7 +222,7 @@ export function PropertyLocationPicker({
         <span className="lf-optional">Private address. Search uses OpenStreetMap's Nominatim service; manual entry is also available.</span>
       </label>
       {suggestions.length > 0 && <div className="lf-location-suggestions" role="listbox" aria-label="Address suggestions">
-        {suggestions.map((item, index) => <button type="button" role="option" aria-selected="false" className="lf-location-suggestion" key={`${item.point.lat}-${item.point.lng}-${index}`} onClick={() => { addressChangeRef.current(item.address); applyPoint(item.point); setSuggestions([]); setMapError(""); }}>
+        {suggestions.map((item, index) => <button type="button" role="option" aria-selected="false" className="lf-location-suggestion" key={`${item.point.lat}-${item.point.lng}-${index}`} onClick={() => { selectedSuggestion.current = item.address; addressChangeRef.current(item.address); applyPoint(item.point); setSuggestions([]); setMapError(""); }}>
           <strong>{item.address}</strong><span>Choose this result and set the map pin</span>
         </button>)}
       </div>}

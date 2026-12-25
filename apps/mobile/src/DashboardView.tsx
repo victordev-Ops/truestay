@@ -385,6 +385,7 @@ export function DashboardView({
                     imageUrl={discoveryImages[property.id]}
                     saved={savedPropertyIds.includes(property.id)}
                     onToggleSave={toggleSavedProperty}
+                    client={client}
                     onNavigate={onNavigate}
                   />
                 ))}
@@ -438,6 +439,7 @@ export function DashboardView({
                     imageUrl={discoveryImages[property.id]}
                     saved={savedPropertyIds.includes(property.id)}
                     onToggleSave={toggleSavedProperty}
+                    client={client}
                     onNavigate={onNavigate}
                   />
                 ))}
