@@ -1094,7 +1094,7 @@ export function ListingFlow({
                 <div className="m-lf-review-package-total">
                   <dt>Initial package total</dt>
                   <dd>{breakdown.initialPackageTotalMinor === null || breakdown.hasInvalidFees ? "Review price and fee amounts" : formatMinorUnits(breakdown.initialPackageTotalMinor)}</dd>
-                  <small>Advertised price plus one-time additional fees. Recurring fees are shown separately.</small>
+                  <small>Advertised price + one-time additional fees + inspection fee (when enabled). Recurring fees are shown separately.</small>
                 </div>
                 <div>
                   <dt>Amenities</dt>

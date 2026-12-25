@@ -241,6 +241,32 @@ test("listing choices map to shared property enums and generate safe listing cop
   assert.equal(purposeForDraft(draft), "sale");
 });
 
+test("inspection fee is included in the initial package total and validated", () => {
+  const draft = createEmptyListingDraft();
+  draft.expectedRent = "5000000";
+  draft.inspectionFeeAvailable = true;
+  draft.inspectionFee = "6000";
+
+  const withInspectionFee = listingFinancialBreakdown(draft);
+  assert.equal(withInspectionFee.inspectionFeeMinor, 600_000);
+  assert.equal(withInspectionFee.initialPackageTotalMinor, 500_600_000);
+  assert.equal(withInspectionFee.hasInvalidFees, false);
+  assert.equal(isStepValid(3, draft), true);
+
+  draft.inspectionFee = "";
+  assert.equal(isStepValid(3, draft), false);
+  assert.match(stepValidationMessage(3, draft), /inspection fee/i);
+
+  draft.inspectionFee = "0";
+  assert.equal(isStepValid(3, draft), false);
+
+  draft.inspectionFeeAvailable = false;
+  const withoutInspectionFee = listingFinancialBreakdown(draft);
+  assert.equal(withoutInspectionFee.inspectionFeeMinor, 0);
+  assert.equal(withoutInspectionFee.initialPackageTotalMinor, 500_000_000);
+  assert.equal(isStepValid(3, draft), true);
+});
+
 test("public listing text rejects contact details but allows ordinary Nigerian locations", () => {
   assert.equal(hasPublicContactDetails("Call 08012345678"), true);
   assert.equal(hasPublicContactDetails("agent@example.com"), true);
