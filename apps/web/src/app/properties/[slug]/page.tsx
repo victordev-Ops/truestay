@@ -216,7 +216,6 @@ export default async function PropertyDetailPage({
             </article>
 
             <aside className="detail-side">
-</div>
 
               <Link className="btn btn-primary" href="/list-property">
                 <PlusIcon width={16} height={16} />
