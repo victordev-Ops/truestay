@@ -12,10 +12,12 @@ import {
   LISTING_DECLARATION_TEXT,
   LISTING_DECLARATION_VERSION,
   additionalFeeValidationError,
+  inspectionDateTimeToIso,
   isSelfServiceRole,
   hasPublicContactDetails,
   percentageToBasisPoints,
   roleCanManageProperties,
+  validateTenantInspectionWindow,
   validateUsername,
   type AdditionalFeeDraft,
   type AgentClientStage,
@@ -2566,17 +2568,18 @@ export interface InspectionBookingInput {
   notes?: string | null;
 }
 
-function validateInspectionInput(input: InspectionBookingInput): void {
+function validateInspectionInput(input: InspectionBookingInput): string {
   if (!input.client_name.trim() || input.client_name.trim().length > 160) {
     throw new Error("Enter the client name for the inspection.");
   }
-  const when = new Date(input.scheduled_at);
-  if (Number.isNaN(when.getTime())) {
+  const scheduledAtIso = inspectionDateTimeToIso(input.scheduled_at);
+  if (!scheduledAtIso) {
     throw new Error("Choose a valid inspection date and time.");
   }
   if (input.notes && input.notes.length > 1000) {
     throw new Error("Keep inspection notes under 1,000 characters.");
   }
+  return scheduledAtIso;
 }
 
 export interface InspectionBookingItem extends InspectionBookingRow {
@@ -2648,7 +2651,7 @@ export async function createInspectionBooking(
   userId: string,
   input: InspectionBookingInput,
 ): Promise<InspectionBookingRow> {
-  validateInspectionInput(input);
+  const scheduledAtIso = validateInspectionInput(input);
   const { data, error } = await client
     .from("inspection_bookings")
     .insert({
@@ -2657,7 +2660,7 @@ export async function createInspectionBooking(
       property_id: input.property_id ?? null,
       client_name: input.client_name.trim(),
       property_label: cleanOptionalText(input.property_label, 240),
-      scheduled_at: new Date(input.scheduled_at).toISOString(),
+      scheduled_at: scheduledAtIso,
       status: input.status ?? "pending",
       notes: cleanOptionalText(input.notes, 1000),
     })
@@ -2732,16 +2735,27 @@ export async function setPropertyInspectionFee(client: TrueStaySupabaseClient, p
 }
 
 export async function requestTenantInspection(client: TrueStaySupabaseClient, input: TenantInspectionRequestInput): Promise<InspectionBookingRow> {
-  const availableFrom = new Date(input.availableFrom);
-  const availableUntil = new Date(input.availableUntil);
-  if (!Number.isFinite(availableFrom.getTime()) || availableFrom.getTime() <= Date.now()) throw new Error("Choose a future start time for your inspection availability.");
-  if (!Number.isFinite(availableUntil.getTime()) || availableUntil.getTime() <= availableFrom.getTime()) throw new Error("Choose an end time after your availability start time.");
+  const window = validateTenantInspectionWindow({
+    availableFrom: input.availableFrom,
+    availableUntil: input.availableUntil,
+  });
+  if (!window.ok) throw new Error(window.message);
   const notes = cleanOptionalText(input.notes, 1000);
   const { data, error } = await client.rpc("create_tenant_inspection_request_v2", {
-    _property_id: input.propertyId, _available_from: availableFrom.toISOString(), _available_until: availableUntil.toISOString(), _notes: notes,
+    _property_id: input.propertyId,
+    _available_from: window.availableFromIso,
+    _available_until: window.availableUntilIso,
+    _notes: notes,
   });
   if (error) throw error;
-  return data;
+  if (!data || typeof data !== "object" || typeof (data as { id?: unknown }).id !== "string") {
+    throw new Error("TrueStay did not confirm the inspection booking. Refresh and check your requests before trying again.");
+  }
+  const booking = data as InspectionBookingRow;
+  if (booking.property_id !== input.propertyId) {
+    throw new Error("The saved inspection request did not match this property. Refresh and check your requests.");
+  }
+  return booking;
 }
 
 export async function listMyTenantInspections(client: TrueStaySupabaseClient, userId: string): Promise<InspectionBookingRow[]> {
@@ -2758,8 +2772,16 @@ export async function listManagedInspectionRequests(client: TrueStaySupabaseClie
 
 export async function decideTenantInspection(client: TrueStaySupabaseClient, bookingId: string, decision: "accept" | "reject" | "propose_time", proposedAt?: string, managerMessage?: string): Promise<InspectionBookingRow> {
   const cleanMessage = cleanOptionalText(managerMessage, 1000);
-  const { data, error } = await client.rpc("decide_tenant_inspection_request_v2", { _booking_id: bookingId, _decision: decision, _proposed_at: proposedAt ?? null, _manager_message: cleanMessage });
+  let normalizedProposedAt: string | null = null;
+  if (decision === "propose_time") {
+    normalizedProposedAt = proposedAt ? inspectionDateTimeToIso(proposedAt) : null;
+    if (!normalizedProposedAt) throw new Error("Choose a valid alternative date and time.");
+  }
+  const { data, error } = await client.rpc("decide_tenant_inspection_request_v2", { _booking_id: bookingId, _decision: decision, _proposed_at: normalizedProposedAt, _manager_message: cleanMessage });
   if (error) throw error;
+  if (!data || typeof (data as { id?: unknown }).id !== "string") {
+    throw new Error("TrueStay did not confirm the inspection update. Refresh and try again.");
+  }
   return data;
 }
 
@@ -2837,3 +2859,5 @@ export async function releaseInspectionEscrow(client: TrueStaySupabaseClient, bo
   if (error) throw await functionError(error);
   if (!data?.accepted) throw new Error(data?.error ?? "Escrow release could not be started.");
 }
+
+export * from "./location.ts";

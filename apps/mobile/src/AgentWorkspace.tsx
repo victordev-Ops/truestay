@@ -141,6 +141,8 @@ export function AgentWorkspace({
 
   return (
     <>
+      {workspaceRole === "agent" && <AgentCRM client={client} userId={userId} properties={listings} />}
+
       <section className="ws-section" id="agent-listings" aria-labelledby="agent-listings-title">
         <div className="ws-section-head">
           <div>
@@ -296,9 +298,9 @@ export function AgentWorkspace({
           </div>
         )}
       </section>
-
-      <InspectionActivityWorkspace client={client} userId={userId} />
-      {workspaceRole === "agent" && <AgentCRM client={client} userId={userId} properties={listings} />}
+      {workspaceRole !== "agent" && (
+        <InspectionActivityWorkspace client={client} userId={userId} />
+      )}
     </>
   );
 }
