@@ -25,6 +25,7 @@ import {
   type VerificationStatus,
 } from "@truestay/types";
 import { getSupabaseBrowserClient } from "@/lib/supabase-browser";
+import { TenantInspections } from "@/components/tenant-inspections";
 import { PROFILE_UPDATED_EVENT } from "@/lib/auth";
 import { HomePropertyCard } from "@/components/home-property-card";
 import { IntroVideo } from "@/components/intro-video";
@@ -355,6 +356,7 @@ export function DashboardClient() {
             </div>
           ) : (
           <div className="section-inner ws-main">
+            {activeRole === "tenant" && authUserId && authClient && <TenantInspections client={authClient} userId={authUserId} />}
             <section className="ws-section ws-discovery-feed" aria-labelledby="ws-discovery-title">
               <div className="ws-section-head">
                 <div>

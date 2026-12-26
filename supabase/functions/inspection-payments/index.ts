@@ -36,6 +36,8 @@ Deno.serve(async (req) => {
   if (req.method !== "POST") return reply({ error: "Method not allowed" }, 405);
   if (Deno.env.get("ESCROWPAY_INSPECTION_ENABLED") !== "true") return reply({ error: "EscrowPay inspection payments are not enabled. Complete sandbox onboarding and UAT first." }, 503);
 
+  let lockedBookingId = "";
+  let resetAdmin: ReturnType<typeof createClient> | null = null;
   const url = Deno.env.get("SUPABASE_URL"), anon = Deno.env.get("SUPABASE_ANON_KEY"), service = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY");
   const appUrl = Deno.env.get("APP_BASE_URL");
   const platformPartyId = Deno.env.get("ESCROWPAY_PLATFORM_PARTY_ID");
@@ -54,11 +56,12 @@ Deno.serve(async (req) => {
     const bookingId = typeof body.bookingId === "string" ? body.bookingId : "";
     if (!isUuid(bookingId)) return reply({ error: "A valid bookingId is required" }, 400);
     const { data: booking, error: bookingError } = await admin.from("inspection_bookings")
-      .select("id,tenant_user_id,agent_user_id,property_id,workflow_state,payment_state,total_due_minor,agent_fee_minor,platform_fee_minor,currency,property_label,escrowpay_transaction_id")
+      .select("id,tenant_user_id,agent_user_id,property_id,workflow_state,payment_state,total_due_minor,agent_fee_minor,platform_fee_minor,currency,property_label,escrowpay_transaction_id,scheduled_at,availability_end_at")
       .eq("id", bookingId).single();
     if (bookingError || !booking) return reply({ error: "Booking not found" }, 404);
     if (booking.tenant_user_id !== auth.user.id) return reply({ error: "Only the requesting tenant can pay" }, 403);
-    if (booking.workflow_state !== "accepted_awaiting_payment" || booking.payment_state !== "unpaid") return reply({ error: "This booking is not awaiting payment. Contact support if a previous attempt expired or failed." }, 409);
+    if (booking.workflow_state !== "accepted_awaiting_payment" || !["unpaid", "pending", "failed"].includes(booking.payment_state)) return reply({ error: "This booking is not awaiting payment." }, 409);
+    if (booking.payment_state !== "pending" && new Date(booking.availability_end_at ?? booking.scheduled_at).getTime() <= Date.now()) return reply({ error: "This inspection request has expired. Please book again." }, 409);
     const total = Number(booking.total_due_minor ?? 0);
     const managerFee = Number(booking.agent_fee_minor ?? 0);
     const platformFee = Number(booking.platform_fee_minor ?? 100000);
@@ -75,18 +78,31 @@ Deno.serve(async (req) => {
       return reply({ checkoutUrl: existing.checkout_url, reference: existing.provider_reference, reused: true });
     }
 
+    if (booking.payment_state === "pending") return reply({ error: "Your payment is already being processed. Refresh in a moment." }, 409);
+
+    // A failed charge may leave the provider transaction open. Reuse it so the tenant cannot fund two transactions.
+    const { data: previous, error: previousError } = await admin.from("inspection_payment_intents")
+      .select("id,checkout_url,provider_reference,provider_transaction_id")
+      .eq("booking_id", bookingId).eq("provider", "escrowpay").order("created_at", { ascending: false });
+    if (previousError) throw previousError;
+    const last = previous?.[0];
+    if (booking.payment_state === "failed" && last?.provider_transaction_id && last.checkout_url) {
+      const live = await escrowRequest(`/transactions/${encodeURIComponent(last.provider_transaction_id)}`, "GET");
+      const liveStatus = String(live.status ?? "").toLowerCase();
+      if (liveStatus === "funded") return reply({ error: "EscrowPay has received this payment. Confirmation is pending; do not pay again." }, 409);
+      if (!["expired", "cancelled"].includes(liveStatus)) {
+        const { error: intentError } = await admin.from("inspection_payment_intents").update({ status: "pending" }).eq("id", last.id);
+        if (intentError) throw intentError;
+        const { error: resumeError } = await admin.from("inspection_bookings").update({ payment_state: "pending" }).eq("id", bookingId).eq("payment_state", "failed");
+        if (resumeError) throw resumeError;
+        return reply({ checkoutUrl: last.checkout_url, reference: last.provider_reference, reused: true });
+      }
+    }
+
     const { data: tenantLink, error: tenantLinkError } = await admin.from("escrowpay_party_links")
       .select("party_id,party_status").eq("user_id", auth.user.id).maybeSingle();
     if (tenantLinkError) throw tenantLinkError;
     if (!tenantLink?.party_id || tenantLink.party_status !== "verified") return reply({ error: "Your EscrowPay identity setup is incomplete. Please contact TrueStay support." }, 409);
-
-    const { data: platformLink, error: platformLinkError } = await admin.from("escrowpay_party_links")
-      .select("party_id,payout_account_id,party_status,payout_account_status")
-      .eq("party_id", platformPartyId).maybeSingle();
-    if (platformLinkError) throw platformLinkError;
-    if (!platformLink?.party_id || platformLink.party_status !== "verified" || platformLink.payout_account_id !== platformPayoutAccountId || platformLink.payout_account_status !== "verified") {
-      return reply({ error: "TrueStay payment receiving account is not ready. Please contact support." }, 503);
-    }
 
     let beneficiaries: Array<{ party_id: string; amount_minor: number; payout_account_id: string }> = [];
     if (managerFee > 0) {
@@ -106,11 +122,13 @@ Deno.serve(async (req) => {
       beneficiaries = [];
     }
 
-    const reference = `TS-INSP-${bookingId.replaceAll("-", "").slice(0, 24)}`;
+    // Each new attempt needs its own reference and idempotency keys.
+    const attempt = (previous?.length ?? 0) + 1;
+    const reference = `TS-INSP-${bookingId.replaceAll("-", "").slice(0, 24)}${attempt > 1 ? `-${attempt}` : ""}`;
     // Concurrency guard: only one process may move this booking from unpaid -> pending.
     const { data: lockBooking, error: lockError } = await admin.from("inspection_bookings")
-      .update({ payment_state: "pending", payment_reference: reference, updated_at: new Date().toISOString() })
-      .eq("id", bookingId).eq("workflow_state", "accepted_awaiting_payment").eq("payment_state", "unpaid")
+      .update({ payment_state: "pending", payment_reference: reference, escrowpay_transaction_id: null, updated_at: new Date().toISOString() })
+      .eq("id", bookingId).eq("workflow_state", "accepted_awaiting_payment").in("payment_state", ["unpaid", "failed"])
       .select("id").maybeSingle();
     if (lockError) throw lockError;
     if (!lockBooking) {
@@ -123,6 +141,9 @@ Deno.serve(async (req) => {
       }
       return reply({ error: "A payment attempt is already in progress. Refresh and try again." }, 409);
     }
+
+    lockedBookingId = bookingId;
+    resetAdmin = admin;
 
     const transactionBody: Record<string, unknown> = {
       type: "standard",
@@ -198,6 +219,12 @@ Deno.serve(async (req) => {
     return reply({ checkoutUrl, reference, provider: "escrowpay", channel: "bank_transfer" });
   } catch (error) {
     console.error("inspection EscrowPay initialization failed", error);
+    // Release our own lock if no provider transaction was recorded. Same idempotency keys make the retry safe.
+    if (resetAdmin && lockedBookingId) {
+      const { error: resetError } = await resetAdmin.from("inspection_bookings").update({ payment_state: "unpaid" })
+        .eq("id", lockedBookingId).eq("payment_state", "pending").is("escrowpay_transaction_id", null);
+      if (resetError) console.error("could not reset payment lock", resetError);
+    }
     return reply({ error: "Unable to initialize EscrowPay checkout. Please try again or contact support." }, 502);
   }
 });

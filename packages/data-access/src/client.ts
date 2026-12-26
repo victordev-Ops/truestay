@@ -2781,23 +2781,33 @@ export async function reportInspectionDispute(client: TrueStaySupabaseClient, bo
   return data;
 }
 
+/** supabase-js hides the function's JSON error behind a generic "non-2xx" message. */
+async function functionError(error: unknown): Promise<Error> {
+  const response = (error as { context?: unknown }).context;
+  if (response instanceof Response) {
+    const body = await response.clone().json().catch(() => null) as { error?: string } | null;
+    if (body?.error) return new Error(body.error);
+  }
+  return error instanceof Error ? error : new Error("The request could not be completed.");
+}
+
 export async function initializeInspectionPayment(client: TrueStaySupabaseClient, bookingId: string): Promise<{ checkoutUrl: string; reference: string }> {
   const { data, error } = await client.functions.invoke("inspection-payments", { body: { bookingId } });
-  if (error) throw error;
+  if (error) throw await functionError(error);
   if (!data?.checkoutUrl) throw new Error(data?.error ?? "Payment checkout is not available.");
   return data as { checkoutUrl: string; reference: string };
 }
 
 export async function issueInspectionQr(client: TrueStaySupabaseClient, bookingId: string): Promise<{ token: string; expiresAt: string }> {
   const { data, error } = await client.functions.invoke("inspection-qr", { body: { action: "issue", bookingId } });
-  if (error) throw error;
+  if (error) throw await functionError(error);
   if (!data?.token) throw new Error(data?.error ?? "Inspection QR is not available yet.");
   return data as { token: string; expiresAt: string };
 }
 
 export async function scanInspectionQr(client: TrueStaySupabaseClient, bookingId: string, token: string): Promise<void> {
   const { data, error } = await client.functions.invoke("inspection-qr", { body: { action: "scan", bookingId, token } });
-  if (error) throw error;
+  if (error) throw await functionError(error);
   if (!data?.verified) throw new Error(data?.error ?? "QR verification failed.");
 }
 
@@ -2818,12 +2828,12 @@ export async function verifyInspectionGps(
     longitude: location.longitude,
     accuracyM: Math.ceil(location.accuracyM),
   } });
-  if (error) throw error;
+  if (error) throw await functionError(error);
   if (!data?.verified) throw new Error(data?.error ?? "GPS verification failed.");
 }
 
 export async function releaseInspectionEscrow(client: TrueStaySupabaseClient, bookingId: string): Promise<void> {
   const { data, error } = await client.functions.invoke("inspection-escrowpay-release", { body: { bookingId } });
-  if (error) throw error;
+  if (error) throw await functionError(error);
   if (!data?.accepted) throw new Error(data?.error ?? "Escrow release could not be started.");
 }

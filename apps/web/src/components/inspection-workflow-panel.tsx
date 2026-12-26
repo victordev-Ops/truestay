@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useState, type FormEvent } from "react";
+import { useCallback, useEffect, useId, useMemo, useState, type FormEvent } from "react";
 import { createPortal } from "react-dom";
 import {
   acceptProposedInspectionTime,
@@ -19,6 +19,7 @@ import {
   releaseInspectionEscrow,
   type InspectionBookingRow,
 } from "@truestay/data-access";
+import { inspectionTenantStatus, pickCurrentInspection } from "@truestay/types";
 import { getSupabaseBrowserClient } from "@/lib/supabase-browser";
 import { InspectionQrScanner } from "@/components/inspection-qr-scanner";
 import { QRCodeSVG } from "qrcode.react";
@@ -49,6 +50,8 @@ export function InspectionWorkflowPanel({ propertyId, propertyTitle, triggerOnly
   const [disputeReasons, setDisputeReasons] = useState<Record<string, string>>({});
   const [managerMessages, setManagerMessages] = useState<Record<string, string>>({});
   const [busy, setBusy] = useState(false);
+  const [loaded, setLoaded] = useState(false);
+  const instanceId = useId();
   const [message, setMessage] = useState("");
   const [error, setError] = useState("");
 
@@ -62,18 +65,20 @@ export function InspectionWorkflowPanel({ propertyId, propertyTitle, triggerOnly
         getPublicInspectionFeeConfig(client, propertyId),
         id ? listMyTenantInspections(client, id) : Promise.resolve([]),
       ]);
+      setLoaded(true);
       setFee(config.feeMinor);
       setFeeAvailable(config.available);
       setTenantBookings(ownRows.filter((row) => row.property_id === propertyId));
       return;
     }
-    if (!id) return;
+    if (!id) { setLoaded(true); return; }
     const [feeConfig, tenantRows, agentRows, managerCheck] = await Promise.all([
       getPublicInspectionFeeConfig(client, propertyId),
       listMyTenantInspections(client, id),
       listManagedInspectionRequests(client),
       client.rpc("can_manage_property", { _property_id: propertyId, _user_id: id }),
     ]);
+    setLoaded(true);
     setIsManager(Boolean(managerCheck.data));
     setFee(feeConfig.feeMinor);
     setFeeAvailable(feeConfig.available);
@@ -92,10 +97,18 @@ export function InspectionWorkflowPanel({ propertyId, propertyTitle, triggerOnly
   useEffect(() => { void refresh().catch((cause) => setError(cause instanceof Error ? cause.message : "Could not load inspection details.")); }, [refresh]);
   useEffect(() => {
     if (!client) return;
-    const channel = client.channel(`inspection-web-${propertyId}`)
-      .on("postgres_changes", { event: "*", schema: "public", table: "inspection_bookings", filter: `property_id=eq.${propertyId}` }, () => { void refresh(); })
-      .on("postgres_changes", { event: "*", schema: "public", table: "inspection_booking_events" }, () => { void refresh(); })
-      .subscribe();
+    // Unique topic per instance: supabase-js rejects new listeners on an already subscribed channel.
+    if (!userId) return;
+    const filter = triggerOnly ? `tenant_user_id=eq.${userId}` : `property_id=eq.${propertyId}`;
+    const reload = () => { void refresh().catch(() => undefined); };
+    const channel = client.channel(`inspection-web-${propertyId}-${instanceId}`)
+      .on("postgres_changes", { event: "*", schema: "public", table: "inspection_bookings", filter }, reload)
+      .on("postgres_changes", { event: "*", schema: "public", table: "inspection_payment_intents", ...(triggerOnly ? { filter } : {}) }, reload)
+      .subscribe((state) => {
+        // Also fires after a reconnect, which recovers any events missed while offline.
+        if (state === "SUBSCRIBED") reload();
+        else if (state === "CHANNEL_ERROR" || state === "TIMED_OUT") console.warn("Inspection live updates unavailable; polling instead.", state);
+      });
     const poll = window.setInterval(() => {
       if (document.visibilityState === "visible") void refresh().catch(() => undefined);
     }, 15000);
@@ -106,9 +119,10 @@ export function InspectionWorkflowPanel({ propertyId, propertyTitle, triggerOnly
       document.removeEventListener("visibilitychange", onVisible);
       void client.removeChannel(channel);
     };
-  }, [client, propertyId, refresh]);
+  }, [client, propertyId, refresh, userId, triggerOnly, instanceId]);
 
-  const latestTenantBooking = useMemo(() => tenantBookings[0] ?? null, [tenantBookings]);
+  const latestTenantBooking = useMemo(() => pickCurrentInspection(tenantBookings), [tenantBookings]);
+  const status = inspectionTenantStatus(latestTenantBooking);
 
   useEffect(() => {
     if (!modalOpen) return;
@@ -193,7 +207,7 @@ export function InspectionWorkflowPanel({ propertyId, propertyTitle, triggerOnly
   return <section className={`detail-inspection-panel${triggerOnly ? " inspection-trigger-only" : ""}`} aria-labelledby="inspection-panel-title">
     {!triggerOnly && <div className="detail-inspection-heading"><div><span className="detail-eyebrow">PROPERTY VISIT</span><h2 id="inspection-panel-title">Book an inspection</h2><p>Request a visit for {propertyTitle}, agree on a time with the property manager, then complete your visit with a verified check-in.</p></div></div>}
     {!userId ? <><button type="button" className="btn btn-primary detail-inspection-open" disabled>Book an Inspection</button><p className="detail-inspection-note">Sign in to request an inspection.</p></> : <>
-      <button type="button" className="btn btn-primary detail-inspection-open" onClick={() => setModalOpen(true)}>Book an Inspection</button>
+      <button type="button" className="btn btn-primary detail-inspection-open" aria-live="polite" disabled={busy || !loaded || status.action === "none" || (status.action === "pay" && !LIVE_PAYMENTS_ENABLED)} onClick={() => { if (status.action === "request") setModalOpen(true); else if (status.action === "pay" && latestTenantBooking) void startPayment(latestTenantBooking.id); }}>{busy ? "Please wait…" : loaded ? status.label : "Checking status…"}</button>
       {modalOpen && createPortal(<div className="inspection-modal-backdrop" role="presentation" onMouseDown={(event) => { if (event.target === event.currentTarget) setModalOpen(false); }}>
         <section className="inspection-modal-card" role="dialog" aria-modal="true" aria-labelledby="inspection-modal-title">
           <div className="inspection-modal-heading"><h3 id="inspection-modal-title">Book an Inspection</h3><button type="button" className="btn btn-secondary" onClick={() => setModalOpen(false)}>Close</button></div>
@@ -206,9 +220,9 @@ export function InspectionWorkflowPanel({ propertyId, propertyTitle, triggerOnly
       </form>
         </section>
       </div>, document.body)}
-      {latestTenantBooking && <div className="detail-inspection-booking"><h3>Your latest request</h3><p><strong>{latestTenantBooking.workflow_state.replaceAll("_", " ")}</strong> · {latestTenantBooking.workflow_state === "requested" && latestTenantBooking.availability_end_at ? `Available ${dateLabel(latestTenantBooking.scheduled_at)} – ${dateLabel(latestTenantBooking.availability_end_at)}` : dateLabel(latestTenantBooking.scheduled_at)}</p>{latestTenantBooking.manager_message && <p className="detail-inspection-note">Manager's appointment terms: {latestTenantBooking.manager_message}</p>}
+      {latestTenantBooking && <div className="detail-inspection-booking"><h3>Your latest request</h3><p><strong>{status.label}</strong> · {latestTenantBooking.workflow_state === "requested" && latestTenantBooking.availability_end_at ? `Available ${dateLabel(latestTenantBooking.scheduled_at)} – ${dateLabel(latestTenantBooking.availability_end_at)}` : dateLabel(latestTenantBooking.scheduled_at)}</p>{latestTenantBooking.manager_message && <p className="detail-inspection-note">Manager's appointment terms: {latestTenantBooking.manager_message}</p>}
         {latestTenantBooking.workflow_state === "proposed" && latestTenantBooking.proposed_scheduled_at && <><p>Alternative time: {dateLabel(latestTenantBooking.proposed_scheduled_at)}</p><button className="btn btn-primary" disabled={busy} onClick={() => void run(() => acceptProposedInspectionTime(client, latestTenantBooking.id), "Alternative inspection time accepted.")}>Accept new time</button></>}
-        {latestTenantBooking.workflow_state === "accepted_awaiting_payment" && <><p>Listing manager fee {money(latestTenantBooking.agent_fee_minor ?? 0)} + TrueStay fee ₦1,000 = <strong>{money(latestTenantBooking.total_due_minor ?? 0)}</strong></p>{LIVE_PAYMENTS_ENABLED ? <button className="btn btn-primary" disabled={busy} onClick={() => void startPayment(latestTenantBooking.id)}>Pay securely with EscrowPay (bank transfer)</button> : <p className="detail-inspection-note">EscrowPay checkout is not enabled yet. Do not transfer money manually for this booking.</p>}</>}
+        {status.action === "pay" && <><p>Listing manager fee {money(latestTenantBooking.agent_fee_minor ?? 0)} + TrueStay fee ₦1,000 = <strong>{money(latestTenantBooking.total_due_minor ?? 0)}</strong></p>{LIVE_PAYMENTS_ENABLED ? <button className="btn btn-primary" disabled={busy} onClick={() => void startPayment(latestTenantBooking.id)}>Pay securely with EscrowPay (bank transfer)</button> : <p className="detail-inspection-note">EscrowPay checkout is not enabled yet. Do not transfer money manually for this booking.</p>}</>}
         {latestTenantBooking.payment_state === "paid" && latestTenantBooking.workflow_state === "scheduled" && <><p>Payment verified and held by EscrowPay. The exact inspection location is now available for this booking.</p><button className="btn btn-primary" disabled={busy} onClick={() => void issueQr(latestTenantBooking.id)}>Generate inspection QR</button>{qrTokens[latestTenantBooking.id] && <div className="detail-inspection-token"><span>Show this one-time check-in code to the assigned agent</span><QRCodeSVG value={qrTokens[latestTenantBooking.id]} size={220} level="H" includeMargin /> <code>{qrTokens[latestTenantBooking.id]}</code></div>}{exactAddress && <p>Private inspection address: <strong>{exactAddress}</strong></p>}{exactCoordinates && <p>Private GPS pin: {exactCoordinates.latitude.toFixed(6)}, {exactCoordinates.longitude.toFixed(6)} · <a href={`https://www.google.com/maps/dir/?api=1&destination=${exactCoordinates.latitude},${exactCoordinates.longitude}`} target="_blank" rel="noreferrer">Open directions</a></p>}</>}
         {latestTenantBooking.gps_verified_at && latestTenantBooking.tenant_confirmed_at === null && <button className="btn btn-primary" disabled={busy} onClick={() => void run(() => confirmInspectionAttendance(client, latestTenantBooking.id), "Your attendance confirmation was recorded.")}>Confirm inspection took place</button>}
         {latestTenantBooking.workflow_state === "ready_for_release" && <p className="detail-inspection-note">Both parties confirmed attendance. The booking is eligible for EscrowPay release; the listing manager can now submit the release request.</p>}

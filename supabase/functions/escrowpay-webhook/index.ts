@@ -91,9 +91,16 @@ Deno.serve(async (req) => {
       .select("id,total_due_minor,agent_fee_minor,tenant_user_id,settlement_state,payment_state,workflow_state,agent_user_id,escrowpay_transaction_id,escrowpay_agent_payout_completed_at,escrowpay_platform_payout_completed_at")
       .eq("id", intent.booking_id).single();
     if (bookingError || !booking) throw new Error("Inspection booking not found.");
+    // Late events from a superseded (expired or cancelled) attempt must not touch the current one.
+    if (booking.escrowpay_transaction_id && booking.escrowpay_transaction_id !== transactionId && ["transaction.expired", "transaction.cancelled", "charge.failed"].includes(event.type)) {
+      await admin.from("escrowpay_webhook_events").update({ processed_at: new Date().toISOString(), processing_error: "Superseded payment attempt." }).eq("event_id", eventId);
+      return new Response("ok", { status: 200 });
+    }
     if (booking.escrowpay_transaction_id && booking.escrowpay_transaction_id !== transactionId) throw new Error("Transaction ID does not match booking.");
 
-    if (event.type === "transaction.funded") {
+    if (event.type === "transaction.funded" && ["paid", "refunded"].includes(booking.payment_state)) {
+      // A replayed funding event must not move an inspection backwards.
+    } else if (event.type === "transaction.funded") {
       const live = await providerGet(`/transactions/${encodeURIComponent(transactionId)}`);
       const amount = asMinor(live.amount_minor ?? live.amountMinor ?? intent.amount_minor);
       const funded = asMinor(live.funded_minor ?? live.fundedMinor ?? amount);

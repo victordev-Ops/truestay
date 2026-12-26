@@ -44,7 +44,7 @@ EscrowPay also has its own funding and payout fees. Its dashboard controls who b
 
 ## New/changed source files
 
-- `supabase/migrations/20261225060000_inspection_escrowpay_gps.sql`
+- `supabase/migrations/20261225145325_inspection_escrowpay_gps.sql`
 - `supabase/functions/inspection-payments/index.ts` (now creates EscrowPay transaction + hosted checkout)
 - `supabase/functions/escrowpay-webhook/index.ts` (HMAC signature verification, event deduplication and payment/payout state updates)
 - `supabase/functions/inspection-gps/index.ts` (server-side GPS distance validation)

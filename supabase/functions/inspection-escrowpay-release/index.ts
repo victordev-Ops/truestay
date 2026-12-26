@@ -21,7 +21,8 @@ async function release(transactionId: string, amountMinor: number, beneficiaryPa
     const code = String(result?.error?.code ?? result?.code ?? "");
     const message = String(result?.message ?? result?.error?.message ?? "");
     // Idempotent replay: treat an already-completed/duplicate release as accepted.
-    if (response.status === 409 || /already|duplicate|idempot/i.test(code + " " + message)) return { replayed: true, data: result.data ?? result };
+    // A bare 409 or idempotency conflict is not proof of release.
+    if (/already[ _-]?(been[ _-])?released/i.test(code + " " + message)) return { replayed: true, data: result.data ?? result };
     console.error("EscrowPay release API error", { status: response.status, code });
     throw new Error("Escrow release could not be completed. Please try again or contact support.");
   }
@@ -65,14 +66,6 @@ Deno.serve(async (req) => {
     const platformFee = Number(booking.platform_fee_minor ?? 100000);
     if (!isSafeMinor(managerFee) || !isSafeMinor(platformFee) || !isSafeMinor(Number(booking.total_due_minor)) || managerFee + platformFee !== Number(booking.total_due_minor) || platformFee !== 100000 || booking.currency !== "NGN") {
       return reply({ error: "Booking fee snapshot is inconsistent. Contact support." }, 409);
-    }
-
-    // Verify platform payout account before any release.
-    const { data: platformLink, error: platformLinkError } = await admin.from("escrowpay_party_links")
-      .select("party_id,payout_account_id,party_status,payout_account_status").eq("party_id", platformPartyId).maybeSingle();
-    if (platformLinkError) throw platformLinkError;
-    if (!platformLink?.party_id || platformLink.party_status !== "verified" || platformLink.payout_account_id !== platformPayoutAccountId || platformLink.payout_account_status !== "verified") {
-      return reply({ error: "TrueStay payout account is not verified. Release cannot be started." }, 409);
     }
 
     let managerPartyId: string | null = null;

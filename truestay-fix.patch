@@ -1,0 +1,976 @@
+diff --git a/apps/mobile/src/DashboardView.tsx b/apps/mobile/src/DashboardView.tsx
+index 6a01bbb..05e44b5 100644
+--- a/apps/mobile/src/DashboardView.tsx
++++ b/apps/mobile/src/DashboardView.tsx
+@@ -35,6 +35,7 @@ import {
+ import { HomePropertyCard } from "./PropertyCards";
+ import { useDiscoveryFeed, type NavigationHandler } from "./discovery-feed";
+ import { AgentWorkspace } from "./AgentWorkspace";
++import { TenantInspections } from "./TenantInspections";
+ 
+ type PropertyTab = "all" | "published" | "draft" | "inactive";
+ 
+@@ -354,6 +355,7 @@ export function DashboardView({
+       ) : (
+         <>
+       <div className="section-inner ws-main">
++        {activeRole === "tenant" && authUserId && client && <TenantInspections client={client} userId={authUserId} />}
+         <section className="ws-section ws-discovery-feed" aria-labelledby="ws-discovery-title">
+           <div className="ws-section-head">
+             <div>
+diff --git a/apps/mobile/src/InspectionActivityWorkspace.tsx b/apps/mobile/src/InspectionActivityWorkspace.tsx
+index e1a3e80..6c677af 100644
+--- a/apps/mobile/src/InspectionActivityWorkspace.tsx
++++ b/apps/mobile/src/InspectionActivityWorkspace.tsx
+@@ -1,21 +1,34 @@
+ import { useCallback, useEffect, useState } from "react";
+-import { listManagedInspectionRequests, type InspectionBookingRow, type TrueStaySupabaseClient } from "@truestay/data-access";
++import { decideTenantInspection, listManagedInspectionRequests, type InspectionBookingRow, type TrueStaySupabaseClient } from "@truestay/data-access";
+ const money = (minor: number | null) => new Intl.NumberFormat("en-NG", { style: "currency", currency: "NGN", maximumFractionDigits: 0 }).format((minor ?? 0) / 100);
+ const dateLabel = (value: string) => new Intl.DateTimeFormat("en-NG", { dateStyle: "medium", timeStyle: "short" }).format(new Date(value));
+ export function InspectionActivityWorkspace({ client, userId }: { client: TrueStaySupabaseClient; userId: string }) {
+   const [rows, setRows] = useState<InspectionBookingRow[]>([]);
+   const [error, setError] = useState("");
++  const [deciding, setDeciding] = useState("");
++  const [actionError, setActionError] = useState("");
+   const refresh = useCallback(async () => { try { setRows(await listManagedInspectionRequests(client)); setError(""); } catch { setError("Inspection activity could not be loaded."); } }, [client,userId]);
+   useEffect(() => { void refresh(); }, [refresh]);
++  useEffect(() => {
++    const poll = window.setInterval(() => { if (document.visibilityState === "visible") void refresh(); }, 30000);
++    return () => window.clearInterval(poll);
++  }, [refresh]);
++  async function decide(bookingId: string, decision: "accept" | "reject") {
++    setDeciding(bookingId); setActionError("");
++    try { await decideTenantInspection(client, bookingId, decision); }
++    catch (cause) { setActionError((cause as { message?: string }).message ?? "The decision could not be saved."); }
++    await refresh(); setDeciding("");
++  }
+   useEffect(() => {
+     const channel = client.channel(`mobile-manager-inspections-${userId}`)
+       .on("postgres_changes", { event: "*", schema: "public", table: "inspection_bookings" }, () => { void refresh(); })
+       .on("postgres_changes", { event: "*", schema: "public", table: "inspection_booking_events" }, () => { void refresh(); })
+-      .subscribe();
++      .subscribe((state) => { if (state === "SUBSCRIBED") void refresh(); });
+     return () => { void client.removeChannel(channel); };
+   }, [client,refresh,userId]);
+   return <section className="ws-section" aria-labelledby="mobile-inspection-activity-title">
+     <div className="ws-section-head"><div><p className="eyebrow">BOOKING ACTIVITY</p><h2 id="mobile-inspection-activity-title">Inspection requests</h2><p>Live progress for tenant bookings and inspection check-ins.</p></div><span className="ws-pill ws-pill-muted">{rows.length}</span></div>
++    {actionError && <p className="ws-banner ws-banner-error" role="alert">{actionError}</p>}
+     {error && <p className="ws-banner ws-banner-error" role="alert">{error}</p>}
+     {!error && rows.length===0 && <p className="ws-banner ws-banner-info">No tenant inspection requests yet.</p>}
+     {rows.map((row) => { return <article className="ws-prop-card" key={row.id}>
+@@ -24,6 +37,7 @@ export function InspectionActivityWorkspace({ client, userId }: { client: TrueSt
+       <p>QR: {row.qr_scanned_at ? "Verified" : "Pending"} · GPS: {row.gps_verified_at ? "Verified" : "Pending"}</p>
+       <p>Attendance: tenant {row.tenant_confirmed_at ? "confirmed" : "pending"}; manager {row.agent_confirmed_at ? "confirmed" : "pending"}</p>
+       <p>Escrow: {row.settlement_state.replaceAll("_"," ")}</p>
+-    </article>; })}
++      {row.workflow_state === "requested" && <div className="agent-card-actions"><button type="button" className="btn btn-primary" disabled={deciding !== ""} onClick={() => void decide(row.id, "accept")}>{deciding === row.id ? "Saving…" : "Accept"}</button><button type="button" className="btn btn-secondary" disabled={deciding !== ""} onClick={() => void decide(row.id, "reject")}>Decline</button></div>}
++      </article>; })}
+   </section>;
+ }
+diff --git a/apps/mobile/src/InspectionWorkflowPanel.tsx b/apps/mobile/src/InspectionWorkflowPanel.tsx
+index 3397e90..e3a3ca6 100644
+--- a/apps/mobile/src/InspectionWorkflowPanel.tsx
++++ b/apps/mobile/src/InspectionWorkflowPanel.tsx
+@@ -1,4 +1,4 @@
+-import { useCallback, useEffect, useState, type FormEvent } from "react";
++import { useCallback, useEffect, useId, useState, type FormEvent } from "react";
+ import { createPortal } from "react-dom";
+ import { InspectionQrScanner } from "./InspectionQrScanner";
+ import { QRCodeSVG } from "qrcode.react";
+@@ -10,6 +10,7 @@ import {
+   listMyTenantInspections, reportInspectionDispute, requestTenantInspection,
+   setPropertyInspectionFee, verifyInspectionGps, releaseInspectionEscrow, initializeInspectionPayment, scanInspectionQr, type InspectionBookingRow, type TrueStaySupabaseClient,
+ } from "@truestay/data-access";
++import { inspectionTenantStatus, pickCurrentInspection } from "@truestay/types";
+ 
+ const LIVE_PAYMENTS_ENABLED = import.meta.env.VITE_ESCROWPAY_ENABLED === "true";
+ const naira = (minor: number) => new Intl.NumberFormat("en-NG", { style: "currency", currency: "NGN", maximumFractionDigits: 0 }).format(minor / 100);
+@@ -36,6 +37,8 @@ export function InspectionWorkflowPanel({ client, propertyId, propertyTitle, tri
+   const [disputeReasons, setDisputeReasons] = useState<Record<string, string>>({});
+   const [managerMessages, setManagerMessages] = useState<Record<string, string>>({});
+   const [busy, setBusy] = useState(false);
++  const [loaded, setLoaded] = useState(false);
++  const instanceId = useId();
+   const [message, setMessage] = useState("");
+   const [error, setError] = useState("");
+ 
+@@ -49,17 +52,18 @@ export function InspectionWorkflowPanel({ client, propertyId, propertyTitle, tri
+         getPublicInspectionFeeConfig(client, propertyId),
+         id ? listMyTenantInspections(client, id) : Promise.resolve([]),
+       ]);
++      setLoaded(true);
+       setFee(config.feeMinor);
+       setFeeAvailable(config.available);
+       setTenantRows(ownRows.filter((row) => row.property_id === propertyId));
+       return;
+     }
+-    if (!id) return;
++    if (!id) { setLoaded(true); return; }
+     const [feeConfig, tenants, managers, canManage] = await Promise.all([
+       getPublicInspectionFeeConfig(client, propertyId), listMyTenantInspections(client, id),
+       listManagedInspectionRequests(client), client.rpc("can_manage_property", { _property_id: propertyId, _user_id: id }),
+     ]);
+-    setFee(feeConfig.feeMinor); setFeeAvailable(feeConfig.available); setFeeInput(feeConfig.feeMinor ? String(feeConfig.feeMinor / 100) : ""); setIsManager(Boolean(canManage.data));
++    setFee(feeConfig.feeMinor); setFeeAvailable(feeConfig.available); setFeeInput(feeConfig.feeMinor ? String(feeConfig.feeMinor / 100) : ""); setIsManager(Boolean(canManage.data)); setLoaded(true);
+     setTenantRows(tenants.filter((row) => row.property_id === propertyId));
+     setManagerRows(managers.filter((row) => row.property_id === propertyId));
+     const paidBooking = tenants.find((row) => row.property_id === propertyId && row.payment_state === "paid" && ["scheduled", "awaiting_confirmation", "ready_for_release"].includes(row.workflow_state));
+@@ -74,10 +78,18 @@ export function InspectionWorkflowPanel({ client, propertyId, propertyTitle, tri
+   useEffect(() => { void refresh().catch((cause) => setError(cause instanceof Error ? cause.message : "Could not load inspection bookings.")); }, [refresh]);
+   useEffect(() => {
+     if (!client) return;
+-    const channel = client.channel(`inspection-mobile-${propertyId}`)
+-      .on("postgres_changes", { event: "*", schema: "public", table: "inspection_bookings", filter: `property_id=eq.${propertyId}` }, () => { void refresh(); })
+-      .on("postgres_changes", { event: "*", schema: "public", table: "inspection_booking_events" }, () => { void refresh(); })
+-      .subscribe();
++    // Unique topic per instance: supabase-js rejects new listeners on an already subscribed channel.
++    if (!userId) return;
++    const filter = triggerOnly ? `tenant_user_id=eq.${userId}` : `property_id=eq.${propertyId}`;
++    const reload = () => { void refresh().catch(() => undefined); };
++    const channel = client.channel(`inspection-mobile-${propertyId}-${instanceId}`)
++      .on("postgres_changes", { event: "*", schema: "public", table: "inspection_bookings", filter }, reload)
++      .on("postgres_changes", { event: "*", schema: "public", table: "inspection_payment_intents", ...(triggerOnly ? { filter } : {}) }, reload)
++      .subscribe((state) => {
++        // Also fires after a reconnect, which recovers any events missed while offline.
++        if (state === "SUBSCRIBED") reload();
++        else if (state === "CHANNEL_ERROR" || state === "TIMED_OUT") console.warn("Inspection live updates unavailable; polling instead.", state);
++      });
+     const poll = window.setInterval(() => {
+       if (document.visibilityState === "visible") void refresh().catch(() => undefined);
+     }, 15000);
+@@ -88,8 +100,9 @@ export function InspectionWorkflowPanel({ client, propertyId, propertyTitle, tri
+       document.removeEventListener("visibilitychange", onVisible);
+       void client.removeChannel(channel);
+     };
+-  }, [client, propertyId, refresh]);
+-  const latest = tenantRows[0] ?? null;
++  }, [client, propertyId, refresh, userId, triggerOnly, instanceId]);
++  const latest = pickCurrentInspection(tenantRows);
++  const status = inspectionTenantStatus(latest);
+ 
+   useEffect(() => {
+     if (!modalOpen) return;
+@@ -147,7 +160,7 @@ export function InspectionWorkflowPanel({ client, propertyId, propertyTitle, tri
+   return <section className={`inspection-mobile-panel${triggerOnly ? " inspection-trigger-only" : ""}`}>
+     {!triggerOnly && <><span className="inspection-mobile-eyebrow">PROPERTY VISIT</span><h2>Book an inspection</h2><p>Request a visit for {propertyTitle}. The property manager must accept your preferred time before payment.</p></>}
+     {!userId ? <><button type="button" className="btn btn-primary inspection-mobile-open" disabled>Book an Inspection</button><p>Sign in to request an inspection.</p></> : <>
+-      <button type="button" className="btn btn-primary inspection-mobile-open" onClick={() => setModalOpen(true)}>Book an Inspection</button>
++      <button type="button" className="btn btn-primary inspection-mobile-open" aria-live="polite" disabled={busy || !loaded || status.action === "none" || (status.action === "pay" && !LIVE_PAYMENTS_ENABLED)} onClick={() => { if (status.action === "request") setModalOpen(true); else if (status.action === "pay" && latest) void perform(async () => { const result = await initializeInspectionPayment(client, latest.id); await Browser.open({ url: result.checkoutUrl }); }, "Opening EscrowPay bank-transfer checkout…"); }}>{busy ? "Please wait…" : loaded ? status.label : "Checking status…"}</button>
+       {modalOpen && createPortal(<div className="inspection-modal-backdrop" role="presentation" onMouseDown={(event) => { if (event.target === event.currentTarget) setModalOpen(false); }}>
+         <section className="inspection-modal-card" role="dialog" aria-modal="true" aria-labelledby="inspection-mobile-modal-title">
+           <div className="inspection-modal-heading"><h3 id="inspection-mobile-modal-title">Book an Inspection</h3><button type="button" className="btn btn-secondary" onClick={() => setModalOpen(false)}>Close</button></div>
+@@ -157,9 +170,9 @@ export function InspectionWorkflowPanel({ client, propertyId, propertyTitle, tri
+       </form>
+         </section>
+       </div>, document.body)}
+-      {latest && <article className="inspection-mobile-card"><h3>Your request · {latest.workflow_state.replaceAll("_", " ")}</h3><p>{latest.workflow_state === "requested" && latest.availability_end_at ? `Available ${when(latest.scheduled_at)} – ${when(latest.availability_end_at)}` : when(latest.scheduled_at)}</p>{latest.manager_message && <p className="inspection-mobile-note">Manager's appointment terms: {latest.manager_message}</p>}
++      {latest && <article className="inspection-mobile-card"><h3>Your request · {status.label}</h3><p>{latest.workflow_state === "requested" && latest.availability_end_at ? `Available ${when(latest.scheduled_at)} – ${when(latest.availability_end_at)}` : when(latest.scheduled_at)}</p>{latest.manager_message && <p className="inspection-mobile-note">Manager's appointment terms: {latest.manager_message}</p>}
+         {latest.workflow_state === "proposed" && latest.proposed_scheduled_at && <><p>Proposed: {when(latest.proposed_scheduled_at)}</p><button className="btn btn-primary" disabled={busy} onClick={() => void perform(() => acceptProposedInspectionTime(client, latest.id), "New time accepted.")}>Accept proposed time</button></>}
+-        {latest.workflow_state === "accepted_awaiting_payment" && <><p>{naira(latest.total_due_minor ?? 0)} total, including ₦1,000 TrueStay fee.</p>{LIVE_PAYMENTS_ENABLED ? <button className="btn btn-primary" disabled={busy} onClick={() => void perform(async () => { const result = await initializeInspectionPayment(client, latest.id); await Browser.open({ url: result.checkoutUrl }); }, "Opening EscrowPay bank-transfer checkout…")}>Pay with EscrowPay</button> : <p className="inspection-mobile-note">EscrowPay checkout is not enabled yet. Do not transfer money manually.</p>}</>}
++        {status.action === "pay" && <><p>{naira(latest.total_due_minor ?? 0)} total, including ₦1,000 TrueStay fee.</p>{LIVE_PAYMENTS_ENABLED ? <button className="btn btn-primary" disabled={busy} onClick={() => void perform(async () => { const result = await initializeInspectionPayment(client, latest.id); await Browser.open({ url: result.checkoutUrl }); }, "Opening EscrowPay bank-transfer checkout…")}>Pay with EscrowPay</button> : <p className="inspection-mobile-note">EscrowPay checkout is not enabled yet. Do not transfer money manually.</p>}</>}
+         {latest.payment_state === "paid" && latest.workflow_state === "scheduled" && <><p>Payment verified. No funds have been released to the agent.</p>{exactAddress && <p>Private inspection address: <strong>{exactAddress}</strong></p>}{exactCoordinates && <p>Private GPS pin: {exactCoordinates.latitude.toFixed(6)}, {exactCoordinates.longitude.toFixed(6)} · <a href={`https://www.google.com/maps/dir/?api=1&destination=${exactCoordinates.latitude},${exactCoordinates.longitude}`} target="_blank" rel="noreferrer">Open directions</a></p>}<button className="btn btn-primary" disabled={busy} onClick={() => void perform(async () => { const { data, error: invokeError } = await client.functions.invoke("inspection-qr", { body: { action: "issue", bookingId: latest.id } }); if (invokeError || !data?.token) throw new Error(data?.error ?? invokeError?.message ?? "QR unavailable"); setQrTokens((current) => ({ ...current, [latest.id]: data.token })); }, "Check-in code generated.")}>Generate check-in code</button>{qrTokens[latest.id] && <div className="inspection-mobile-token"><small>Show this one-time code to the assigned agent</small><QRCodeSVG value={qrTokens[latest.id]} size={220} level="H" includeMargin /> <code>{qrTokens[latest.id]}</code></div>}</>}
+         {latest.gps_verified_at && !latest.tenant_confirmed_at && <button className="btn btn-primary" disabled={busy} onClick={() => void perform(() => confirmInspectionAttendance(client, latest.id), "Your attendance was confirmed.")}>Confirm inspection took place</button>}
+         {latest.workflow_state === "ready_for_release" && <p className="inspection-mobile-note">Both parties confirmed attendance. The booking is eligible for EscrowPay release; the listing manager can now submit the release request.</p>}
+diff --git a/apps/mobile/src/LocationPicker.tsx b/apps/mobile/src/LocationPicker.tsx
+index 5dfef1c..0682d07 100644
+--- a/apps/mobile/src/LocationPicker.tsx
++++ b/apps/mobile/src/LocationPicker.tsx
+@@ -15,6 +15,7 @@ type LeafletMap = {
+   invalidateSize(): void;
+ };
+ type LeafletTileLayer = {
++  remove(): unknown;
+   addTo(map: LeafletMap): unknown;
+   on(event: string, callback: () => void): LeafletTileLayer;
+ };
+@@ -32,29 +33,21 @@ let leafletLoader: Promise<LeafletApi> | null = null;
+ 
+ function loadLeaflet(): Promise<LeafletApi> {
+   if (typeof window === "undefined") return Promise.reject(new Error("Map can only load in a browser."));
+-  if (window.L) return Promise.resolve(window.L);
+   if (leafletLoader) return leafletLoader;
+-  leafletLoader = new Promise<LeafletApi>((resolve, reject) => {
+-    if (!document.querySelector('link[data-truestay-leaflet="css"]')) {
+-      const link = document.createElement("link");
+-      link.rel = "stylesheet";
+-      link.href = LEAFLET_CSS;
+-      link.dataset.truestayLeaflet = "css";
+-      document.head.appendChild(link);
+-    }
+-    const existing = document.querySelector<HTMLScriptElement>('script[data-truestay-leaflet="js"]');
+-    const script = existing ?? document.createElement("script");
+-    const onLoad = () => window.L ? resolve(window.L) : reject(new Error("Leaflet map API was not found."));
+-    const onError = () => reject(new Error("Could not load the map library. Check your internet connection."));
+-    script.addEventListener("load", onLoad, { once: true });
+-    script.addEventListener("error", onError, { once: true });
+-    if (!existing) {
+-      script.src = LEAFLET_JS;
+-      script.async = true;
+-      script.dataset.truestayLeaflet = "js";
+-      document.head.appendChild(script);
+-    }
+-  }).catch((error: unknown) => { leafletLoader = null; throw error; });
++  // Wait for the stylesheet as well as the script: without Leaflet's CSS the tiles render as a broken grid.
++  const addAsset = (tag: "link" | "script", url: string) => new Promise<void>((resolve, reject) => {
++    const element = document.createElement(tag);
++    element.onload = () => resolve();
++    element.onerror = () => { element.remove(); reject(new Error("Could not load the map library. Check your internet connection.")); };
++    if (element instanceof HTMLLinkElement) { element.rel = "stylesheet"; element.href = url; }
++    else element.src = url;
++    document.head.appendChild(element);
++  });
++  const addWithFallback = (tag: "link" | "script", url: string) =>
++    addAsset(tag, url).catch(() => addAsset(tag, url.replace("https://unpkg.com/", "https://cdn.jsdelivr.net/npm/")));
++  leafletLoader = Promise.all([addWithFallback("link", LEAFLET_CSS), addWithFallback("script", LEAFLET_JS)])
++    .then(() => { if (!window.L) throw new Error("Leaflet loaded but its map API was not found."); return window.L; })
++    .catch((error: unknown) => { leafletLoader = null; throw error; });
+   return leafletLoader;
+ }
+ 
+@@ -160,13 +153,15 @@ export function LocationPicker({
+         const [url, options, label] = sources[index];
+         let loaded = false;
+         let fallbackQueued = false;
+-        const layer = L.tileLayer(url, options);
++        // OSM blocks tile requests that arrive without a Referer.
++        const layer = L.tileLayer(url, { referrerPolicy: "strict-origin-when-cross-origin", ...options });
+         const tryFallback = () => {
+           if (loaded || fallbackQueued || index >= 2 || !active) return;
+           fallbackQueued = true;
+           window.setTimeout(() => {
+             if (loaded || !active) return;
+             setMapError(`${label} tiles unavailable. Trying another map provider…`);
++            layer.remove();
+             addTileLayer(index + 1);
+           }, 800);
+         };
+diff --git a/apps/mobile/src/TenantInspections.tsx b/apps/mobile/src/TenantInspections.tsx
+new file mode 100644
+index 0000000..b7262c0
+--- /dev/null
++++ b/apps/mobile/src/TenantInspections.tsx
+@@ -0,0 +1,27 @@
++import { useCallback, useEffect, useState } from "react";
++import { listMyTenantInspections, type InspectionBookingRow, type TrueStaySupabaseClient } from "@truestay/data-access";
++import { InspectionWorkflowPanel } from "./InspectionWorkflowPanel";
++
++export function TenantInspections({ client, userId }: { client: TrueStaySupabaseClient; userId: string }) {
++  const [rows, setRows] = useState<InspectionBookingRow[] | null>(null);
++  const [error, setError] = useState("");
++  const refresh = useCallback(async () => {
++    try { setRows(await listMyTenantInspections(client, userId)); setError(""); }
++    catch { setError("Your inspections could not be loaded."); }
++  }, [client, userId]);
++  useEffect(() => {
++    void refresh();
++    const channel = client.channel(`tenant-hub-inspections-${userId}`)
++      .on("postgres_changes", { event: "*", schema: "public", table: "inspection_bookings", filter: `tenant_user_id=eq.${userId}` }, () => { void refresh(); })
++      .subscribe();
++    return () => { void client.removeChannel(channel); };
++  }, [client, userId, refresh]);
++  const properties = new Map((rows ?? []).filter((row) => row.property_id).map((row) => [row.property_id as string, row.property_label ?? "Property inspection"]));
++  return <section className="ws-section" aria-label="My inspections">
++    <div className="ws-section-head"><div><p className="eyebrow">MY INSPECTIONS</p><h2>Inspection requests</h2></div></div>
++    {error && <p className="ws-banner ws-banner-error" role="alert">{error}</p>}
++    {!error && rows === null && <p className="ws-banner ws-banner-info">Loading inspections…</p>}
++    {rows !== null && properties.size === 0 && <p className="ws-banner ws-banner-info">No inspection requests yet.</p>}
++    {[...properties].map(([propertyId, title]) => <article className="ws-prop-card" key={propertyId}><strong>{title}</strong><InspectionWorkflowPanel client={client} propertyId={propertyId} propertyTitle={title} triggerOnly /></article>)}
++  </section>;
++}
+diff --git a/apps/web/src/app/properties/[slug]/page.tsx b/apps/web/src/app/properties/[slug]/page.tsx
+index 015aa52..ef989bd 100644
+--- a/apps/web/src/app/properties/[slug]/page.tsx
++++ b/apps/web/src/app/properties/[slug]/page.tsx
+@@ -29,12 +29,7 @@ async function loadProperty(slug: string): Promise<PublicProperty | null> {
+   const client = getSupabasePublicServerClient();
+   if (!client) return null;
+ 
+-  try {
+-    return await getPublishedPropertyBySlug(client, slug);
+-  } catch (error) {
+-    console.error("Failed to load published property", error);
+-    return null;
+-  }
++  return getPublishedPropertyBySlug(client, slug);
+ }
+ 
+ export async function generateMetadata({
+diff --git a/apps/web/src/components/dashboard-client.tsx b/apps/web/src/components/dashboard-client.tsx
+index 53f0040..e1d9f06 100644
+--- a/apps/web/src/components/dashboard-client.tsx
++++ b/apps/web/src/components/dashboard-client.tsx
+@@ -25,6 +25,7 @@ import {
+   type VerificationStatus,
+ } from "@truestay/types";
+ import { getSupabaseBrowserClient } from "@/lib/supabase-browser";
++import { TenantInspections } from "@/components/tenant-inspections";
+ import { PROFILE_UPDATED_EVENT } from "@/lib/auth";
+ import { HomePropertyCard } from "@/components/home-property-card";
+ import { IntroVideo } from "@/components/intro-video";
+@@ -355,6 +356,7 @@ export function DashboardClient() {
+             </div>
+           ) : (
+           <div className="section-inner ws-main">
++            {activeRole === "tenant" && authUserId && authClient && <TenantInspections client={authClient} userId={authUserId} />}
+             <section className="ws-section ws-discovery-feed" aria-labelledby="ws-discovery-title">
+               <div className="ws-section-head">
+                 <div>
+diff --git a/apps/web/src/components/inspection-activity-workspace.tsx b/apps/web/src/components/inspection-activity-workspace.tsx
+index 804ea17..68d3ada 100644
+--- a/apps/web/src/components/inspection-activity-workspace.tsx
++++ b/apps/web/src/components/inspection-activity-workspace.tsx
+@@ -1,6 +1,6 @@
+ "use client";
+ import { useCallback, useEffect, useState } from "react";
+-import { listManagedInspectionRequests, type InspectionBookingRow, type TrueStaySupabaseClient } from "@truestay/data-access";
++import { decideTenantInspection, listManagedInspectionRequests, type InspectionBookingRow, type TrueStaySupabaseClient } from "@truestay/data-access";
+ 
+ const money = (minor: number | null) => new Intl.NumberFormat("en-NG", { style: "currency", currency: "NGN", maximumFractionDigits: 0 }).format((minor ?? 0) / 100);
+ const dateLabel = (value: string) => new Intl.DateTimeFormat("en-NG", { dateStyle: "medium", timeStyle: "short" }).format(new Date(value));
+@@ -8,20 +8,33 @@ const dateLabel = (value: string) => new Intl.DateTimeFormat("en-NG", { dateStyl
+ export function InspectionActivityWorkspace({ client, userId }: { client: TrueStaySupabaseClient; userId: string }) {
+   const [rows, setRows] = useState<InspectionBookingRow[]>([]);
+   const [error, setError] = useState("");
++  const [deciding, setDeciding] = useState("");
++  const [actionError, setActionError] = useState("");
+   const refresh = useCallback(async () => {
+     try { setRows(await listManagedInspectionRequests(client)); setError(""); }
+     catch { setError("Inspection activity could not be loaded. Refresh the workspace to try again."); }
+   }, [client, userId]);
+   useEffect(() => { void refresh(); }, [refresh]);
++  useEffect(() => {
++    const poll = window.setInterval(() => { if (document.visibilityState === "visible") void refresh(); }, 30000);
++    return () => window.clearInterval(poll);
++  }, [refresh]);
++  async function decide(bookingId: string, decision: "accept" | "reject") {
++    setDeciding(bookingId); setActionError("");
++    try { await decideTenantInspection(client, bookingId, decision); }
++    catch (cause) { setActionError((cause as { message?: string }).message ?? "The decision could not be saved."); }
++    await refresh(); setDeciding("");
++  }
+   useEffect(() => {
+     const channel = client.channel(`manager-inspection-activity-${userId}`)
+       .on("postgres_changes", { event: "*", schema: "public", table: "inspection_bookings" }, () => { void refresh(); })
+       .on("postgres_changes", { event: "*", schema: "public", table: "inspection_booking_events" }, () => { void refresh(); })
+-      .subscribe();
++      .subscribe((state) => { if (state === "SUBSCRIBED") void refresh(); });
+     return () => { void client.removeChannel(channel); };
+   }, [client, refresh, userId]);
+   return <section className="ws-section" aria-labelledby="inspection-activity-title">
+     <div className="ws-section-head"><div><p className="eyebrow">BOOKING ACTIVITY</p><h2 id="inspection-activity-title">Inspection requests</h2><p>Live status of tenant requests, payment, QR check-in, GPS verification and confirmations.</p></div><span className="ws-pill ws-pill-muted">{rows.length} requests</span></div>
++    {actionError && <p className="ws-banner ws-banner-error" role="alert">{actionError}</p>}
+     {error && <p className="ws-banner ws-banner-error" role="alert">{error}</p>}
+     {!error && rows.length === 0 && <p className="ws-banner ws-banner-info">No tenant inspection requests yet.</p>}
+     <div className="inspection-activity-list">{rows.map((row) => {
+@@ -32,6 +45,7 @@ export function InspectionActivityWorkspace({ client, userId }: { client: TrueSt
+         <p>QR: {row.qr_scanned_at ? "Verified" : "Pending"} · GPS: {row.gps_verified_at ? "Verified" : "Pending"}</p>
+         <p>Attendance: tenant {row.tenant_confirmed_at ? "confirmed" : "pending"}; manager {row.agent_confirmed_at ? "confirmed" : "pending"}</p>
+         <p>Escrow settlement: {row.settlement_state.replaceAll("_", " ")}</p>
++        {row.workflow_state === "requested" && <div className="agent-card-actions"><button type="button" className="btn btn-primary" disabled={deciding !== ""} onClick={() => void decide(row.id, "accept")}>{deciding === row.id ? "Saving…" : "Accept"}</button><button type="button" className="btn btn-secondary" disabled={deciding !== ""} onClick={() => void decide(row.id, "reject")}>Decline</button></div>}
+       </article>;
+     })}</div>
+   </section>;
+diff --git a/apps/web/src/components/inspection-workflow-panel.tsx b/apps/web/src/components/inspection-workflow-panel.tsx
+index 697b002..e7a10f3 100644
+--- a/apps/web/src/components/inspection-workflow-panel.tsx
++++ b/apps/web/src/components/inspection-workflow-panel.tsx
+@@ -1,6 +1,6 @@
+ "use client";
+ 
+-import { useCallback, useEffect, useMemo, useState, type FormEvent } from "react";
++import { useCallback, useEffect, useId, useMemo, useState, type FormEvent } from "react";
+ import { createPortal } from "react-dom";
+ import {
+   acceptProposedInspectionTime,
+@@ -19,6 +19,7 @@ import {
+   releaseInspectionEscrow,
+   type InspectionBookingRow,
+ } from "@truestay/data-access";
++import { inspectionTenantStatus, pickCurrentInspection } from "@truestay/types";
+ import { getSupabaseBrowserClient } from "@/lib/supabase-browser";
+ import { InspectionQrScanner } from "@/components/inspection-qr-scanner";
+ import { QRCodeSVG } from "qrcode.react";
+@@ -49,6 +50,8 @@ export function InspectionWorkflowPanel({ propertyId, propertyTitle, triggerOnly
+   const [disputeReasons, setDisputeReasons] = useState<Record<string, string>>({});
+   const [managerMessages, setManagerMessages] = useState<Record<string, string>>({});
+   const [busy, setBusy] = useState(false);
++  const [loaded, setLoaded] = useState(false);
++  const instanceId = useId();
+   const [message, setMessage] = useState("");
+   const [error, setError] = useState("");
+ 
+@@ -62,18 +65,20 @@ export function InspectionWorkflowPanel({ propertyId, propertyTitle, triggerOnly
+         getPublicInspectionFeeConfig(client, propertyId),
+         id ? listMyTenantInspections(client, id) : Promise.resolve([]),
+       ]);
++      setLoaded(true);
+       setFee(config.feeMinor);
+       setFeeAvailable(config.available);
+       setTenantBookings(ownRows.filter((row) => row.property_id === propertyId));
+       return;
+     }
+-    if (!id) return;
++    if (!id) { setLoaded(true); return; }
+     const [feeConfig, tenantRows, agentRows, managerCheck] = await Promise.all([
+       getPublicInspectionFeeConfig(client, propertyId),
+       listMyTenantInspections(client, id),
+       listManagedInspectionRequests(client),
+       client.rpc("can_manage_property", { _property_id: propertyId, _user_id: id }),
+     ]);
++    setLoaded(true);
+     setIsManager(Boolean(managerCheck.data));
+     setFee(feeConfig.feeMinor);
+     setFeeAvailable(feeConfig.available);
+@@ -92,10 +97,18 @@ export function InspectionWorkflowPanel({ propertyId, propertyTitle, triggerOnly
+   useEffect(() => { void refresh().catch((cause) => setError(cause instanceof Error ? cause.message : "Could not load inspection details.")); }, [refresh]);
+   useEffect(() => {
+     if (!client) return;
+-    const channel = client.channel(`inspection-web-${propertyId}`)
+-      .on("postgres_changes", { event: "*", schema: "public", table: "inspection_bookings", filter: `property_id=eq.${propertyId}` }, () => { void refresh(); })
+-      .on("postgres_changes", { event: "*", schema: "public", table: "inspection_booking_events" }, () => { void refresh(); })
+-      .subscribe();
++    // Unique topic per instance: supabase-js rejects new listeners on an already subscribed channel.
++    if (!userId) return;
++    const filter = triggerOnly ? `tenant_user_id=eq.${userId}` : `property_id=eq.${propertyId}`;
++    const reload = () => { void refresh().catch(() => undefined); };
++    const channel = client.channel(`inspection-web-${propertyId}-${instanceId}`)
++      .on("postgres_changes", { event: "*", schema: "public", table: "inspection_bookings", filter }, reload)
++      .on("postgres_changes", { event: "*", schema: "public", table: "inspection_payment_intents", ...(triggerOnly ? { filter } : {}) }, reload)
++      .subscribe((state) => {
++        // Also fires after a reconnect, which recovers any events missed while offline.
++        if (state === "SUBSCRIBED") reload();
++        else if (state === "CHANNEL_ERROR" || state === "TIMED_OUT") console.warn("Inspection live updates unavailable; polling instead.", state);
++      });
+     const poll = window.setInterval(() => {
+       if (document.visibilityState === "visible") void refresh().catch(() => undefined);
+     }, 15000);
+@@ -106,9 +119,10 @@ export function InspectionWorkflowPanel({ propertyId, propertyTitle, triggerOnly
+       document.removeEventListener("visibilitychange", onVisible);
+       void client.removeChannel(channel);
+     };
+-  }, [client, propertyId, refresh]);
++  }, [client, propertyId, refresh, userId, triggerOnly, instanceId]);
+ 
+-  const latestTenantBooking = useMemo(() => tenantBookings[0] ?? null, [tenantBookings]);
++  const latestTenantBooking = useMemo(() => pickCurrentInspection(tenantBookings), [tenantBookings]);
++  const status = inspectionTenantStatus(latestTenantBooking);
+ 
+   useEffect(() => {
+     if (!modalOpen) return;
+@@ -193,7 +207,7 @@ export function InspectionWorkflowPanel({ propertyId, propertyTitle, triggerOnly
+   return <section className={`detail-inspection-panel${triggerOnly ? " inspection-trigger-only" : ""}`} aria-labelledby="inspection-panel-title">
+     {!triggerOnly && <div className="detail-inspection-heading"><div><span className="detail-eyebrow">PROPERTY VISIT</span><h2 id="inspection-panel-title">Book an inspection</h2><p>Request a visit for {propertyTitle}, agree on a time with the property manager, then complete your visit with a verified check-in.</p></div></div>}
+     {!userId ? <><button type="button" className="btn btn-primary detail-inspection-open" disabled>Book an Inspection</button><p className="detail-inspection-note">Sign in to request an inspection.</p></> : <>
+-      <button type="button" className="btn btn-primary detail-inspection-open" onClick={() => setModalOpen(true)}>Book an Inspection</button>
++      <button type="button" className="btn btn-primary detail-inspection-open" aria-live="polite" disabled={busy || !loaded || status.action === "none" || (status.action === "pay" && !LIVE_PAYMENTS_ENABLED)} onClick={() => { if (status.action === "request") setModalOpen(true); else if (status.action === "pay" && latestTenantBooking) void startPayment(latestTenantBooking.id); }}>{busy ? "Please wait…" : loaded ? status.label : "Checking status…"}</button>
+       {modalOpen && createPortal(<div className="inspection-modal-backdrop" role="presentation" onMouseDown={(event) => { if (event.target === event.currentTarget) setModalOpen(false); }}>
+         <section className="inspection-modal-card" role="dialog" aria-modal="true" aria-labelledby="inspection-modal-title">
+           <div className="inspection-modal-heading"><h3 id="inspection-modal-title">Book an Inspection</h3><button type="button" className="btn btn-secondary" onClick={() => setModalOpen(false)}>Close</button></div>
+@@ -206,9 +220,9 @@ export function InspectionWorkflowPanel({ propertyId, propertyTitle, triggerOnly
+       </form>
+         </section>
+       </div>, document.body)}
+-      {latestTenantBooking && <div className="detail-inspection-booking"><h3>Your latest request</h3><p><strong>{latestTenantBooking.workflow_state.replaceAll("_", " ")}</strong> · {latestTenantBooking.workflow_state === "requested" && latestTenantBooking.availability_end_at ? `Available ${dateLabel(latestTenantBooking.scheduled_at)} – ${dateLabel(latestTenantBooking.availability_end_at)}` : dateLabel(latestTenantBooking.scheduled_at)}</p>{latestTenantBooking.manager_message && <p className="detail-inspection-note">Manager's appointment terms: {latestTenantBooking.manager_message}</p>}
++      {latestTenantBooking && <div className="detail-inspection-booking"><h3>Your latest request</h3><p><strong>{status.label}</strong> · {latestTenantBooking.workflow_state === "requested" && latestTenantBooking.availability_end_at ? `Available ${dateLabel(latestTenantBooking.scheduled_at)} – ${dateLabel(latestTenantBooking.availability_end_at)}` : dateLabel(latestTenantBooking.scheduled_at)}</p>{latestTenantBooking.manager_message && <p className="detail-inspection-note">Manager's appointment terms: {latestTenantBooking.manager_message}</p>}
+         {latestTenantBooking.workflow_state === "proposed" && latestTenantBooking.proposed_scheduled_at && <><p>Alternative time: {dateLabel(latestTenantBooking.proposed_scheduled_at)}</p><button className="btn btn-primary" disabled={busy} onClick={() => void run(() => acceptProposedInspectionTime(client, latestTenantBooking.id), "Alternative inspection time accepted.")}>Accept new time</button></>}
+-        {latestTenantBooking.workflow_state === "accepted_awaiting_payment" && <><p>Listing manager fee {money(latestTenantBooking.agent_fee_minor ?? 0)} + TrueStay fee ₦1,000 = <strong>{money(latestTenantBooking.total_due_minor ?? 0)}</strong></p>{LIVE_PAYMENTS_ENABLED ? <button className="btn btn-primary" disabled={busy} onClick={() => void startPayment(latestTenantBooking.id)}>Pay securely with EscrowPay (bank transfer)</button> : <p className="detail-inspection-note">EscrowPay checkout is not enabled yet. Do not transfer money manually for this booking.</p>}</>}
++        {status.action === "pay" && <><p>Listing manager fee {money(latestTenantBooking.agent_fee_minor ?? 0)} + TrueStay fee ₦1,000 = <strong>{money(latestTenantBooking.total_due_minor ?? 0)}</strong></p>{LIVE_PAYMENTS_ENABLED ? <button className="btn btn-primary" disabled={busy} onClick={() => void startPayment(latestTenantBooking.id)}>Pay securely with EscrowPay (bank transfer)</button> : <p className="detail-inspection-note">EscrowPay checkout is not enabled yet. Do not transfer money manually for this booking.</p>}</>}
+         {latestTenantBooking.payment_state === "paid" && latestTenantBooking.workflow_state === "scheduled" && <><p>Payment verified and held by EscrowPay. The exact inspection location is now available for this booking.</p><button className="btn btn-primary" disabled={busy} onClick={() => void issueQr(latestTenantBooking.id)}>Generate inspection QR</button>{qrTokens[latestTenantBooking.id] && <div className="detail-inspection-token"><span>Show this one-time check-in code to the assigned agent</span><QRCodeSVG value={qrTokens[latestTenantBooking.id]} size={220} level="H" includeMargin /> <code>{qrTokens[latestTenantBooking.id]}</code></div>}{exactAddress && <p>Private inspection address: <strong>{exactAddress}</strong></p>}{exactCoordinates && <p>Private GPS pin: {exactCoordinates.latitude.toFixed(6)}, {exactCoordinates.longitude.toFixed(6)} · <a href={`https://www.google.com/maps/dir/?api=1&destination=${exactCoordinates.latitude},${exactCoordinates.longitude}`} target="_blank" rel="noreferrer">Open directions</a></p>}</>}
+         {latestTenantBooking.gps_verified_at && latestTenantBooking.tenant_confirmed_at === null && <button className="btn btn-primary" disabled={busy} onClick={() => void run(() => confirmInspectionAttendance(client, latestTenantBooking.id), "Your attendance confirmation was recorded.")}>Confirm inspection took place</button>}
+         {latestTenantBooking.workflow_state === "ready_for_release" && <p className="detail-inspection-note">Both parties confirmed attendance. The booking is eligible for EscrowPay release; the listing manager can now submit the release request.</p>}
+diff --git a/apps/web/src/components/property-location-picker.tsx b/apps/web/src/components/property-location-picker.tsx
+index 4874c3c..6bb3ad6 100644
+--- a/apps/web/src/components/property-location-picker.tsx
++++ b/apps/web/src/components/property-location-picker.tsx
+@@ -17,6 +17,7 @@ type LeafletMap = {
+   invalidateSize(): void;
+ };
+ type LeafletTileLayer = {
++  remove(): unknown;
+   addTo(map: LeafletMap): unknown;
+   on(event: string, callback: () => void): LeafletTileLayer;
+ };
+@@ -37,33 +38,22 @@ const FALLBACK_TILES = "https://{s}.basemaps.cartocdn.com/light_all/{z}/{x}/{y}{
+ let leafletLoader: Promise<LeafletApi> | null = null;
+ function loadLeaflet(): Promise<LeafletApi> {
+   if (typeof window === "undefined") return Promise.reject(new Error("Map can only load in a browser."));
+-  if (window.L) return Promise.resolve(window.L);
+   if (leafletLoader) return leafletLoader;
+ 
+-  leafletLoader = new Promise<LeafletApi>((resolve, reject) => {
+-    if (!document.querySelector('link[data-truestay-leaflet="css"]')) {
+-      const link = document.createElement("link");
+-      link.rel = "stylesheet";
+-      link.href = LEAFLET_CSS;
+-      link.dataset.truestayLeaflet = "css";
+-      document.head.appendChild(link);
+-    }
+-    const existing = document.querySelector<HTMLScriptElement>('script[data-truestay-leaflet="js"]');
+-    const script = existing ?? document.createElement("script");
+-    const onLoad = () => window.L ? resolve(window.L) : reject(new Error("Leaflet loaded but its map API was not found."));
+-    const onError = () => reject(new Error("Could not load the map library. Check your internet connection."));
+-    script.addEventListener("load", onLoad, { once: true });
+-    script.addEventListener("error", onError, { once: true });
+-    if (!existing) {
+-      script.src = LEAFLET_JS;
+-      script.async = true;
+-      script.dataset.truestayLeaflet = "js";
+-      document.head.appendChild(script);
+-    }
+-  }).catch((error: unknown) => {
+-    leafletLoader = null;
+-    throw error;
++  // Wait for the stylesheet as well as the script: without Leaflet's CSS the tiles render as a broken grid.
++  const addAsset = (tag: "link" | "script", url: string) => new Promise<void>((resolve, reject) => {
++    const element = document.createElement(tag);
++    element.onload = () => resolve();
++    element.onerror = () => { element.remove(); reject(new Error("Could not load the map library. Check your internet connection.")); };
++    if (element instanceof HTMLLinkElement) { element.rel = "stylesheet"; element.href = url; }
++    else element.src = url;
++    document.head.appendChild(element);
+   });
++  const addWithFallback = (tag: "link" | "script", url: string) =>
++    addAsset(tag, url).catch(() => addAsset(tag, url.replace("https://unpkg.com/", "https://cdn.jsdelivr.net/npm/")));
++  leafletLoader = Promise.all([addWithFallback("link", LEAFLET_CSS), addWithFallback("script", LEAFLET_JS)])
++    .then(() => { if (!window.L) throw new Error("Leaflet loaded but its map API was not found."); return window.L; })
++    .catch((error: unknown) => { leafletLoader = null; throw error; });
+   return leafletLoader;
+ }
+ 
+@@ -174,13 +164,15 @@ export function PropertyLocationPicker({
+         const [url, options, label] = sources[index];
+         let loaded = false;
+         let fallbackQueued = false;
+-        const layer = L.tileLayer(url, options);
++        // OSM blocks tile requests that arrive without a Referer.
++        const layer = L.tileLayer(url, { referrerPolicy: "strict-origin-when-cross-origin", ...options });
+         const tryFallback = () => {
+           if (loaded || fallbackQueued || index >= 2 || !active) return;
+           fallbackQueued = true;
+           window.setTimeout(() => {
+             if (loaded || !active) return;
+             setMapStatus(`${label} tiles unavailable. Trying another map provider…`);
++            layer.remove();
+             addTileLayer(index + 1);
+           }, 800);
+         };
+diff --git a/apps/web/src/components/tenant-inspections.tsx b/apps/web/src/components/tenant-inspections.tsx
+new file mode 100644
+index 0000000..522e99b
+--- /dev/null
++++ b/apps/web/src/components/tenant-inspections.tsx
+@@ -0,0 +1,29 @@
++"use client";
++
++import { useCallback, useEffect, useState } from "react";
++import { listMyTenantInspections, type InspectionBookingRow, type TrueStaySupabaseClient } from "@truestay/data-access";
++import { InspectionWorkflowPanel } from "@/components/inspection-workflow-panel";
++
++export function TenantInspections({ client, userId }: { client: TrueStaySupabaseClient; userId: string }) {
++  const [rows, setRows] = useState<InspectionBookingRow[] | null>(null);
++  const [error, setError] = useState("");
++  const refresh = useCallback(async () => {
++    try { setRows(await listMyTenantInspections(client, userId)); setError(""); }
++    catch { setError("Your inspections could not be loaded."); }
++  }, [client, userId]);
++  useEffect(() => {
++    void refresh();
++    const channel = client.channel(`tenant-hub-inspections-${userId}`)
++      .on("postgres_changes", { event: "*", schema: "public", table: "inspection_bookings", filter: `tenant_user_id=eq.${userId}` }, () => { void refresh(); })
++      .subscribe();
++    return () => { void client.removeChannel(channel); };
++  }, [client, userId, refresh]);
++  const properties = new Map((rows ?? []).filter((row) => row.property_id).map((row) => [row.property_id as string, row.property_label ?? "Property inspection"]));
++  return <section className="ws-section" aria-label="My inspections">
++    <div className="ws-section-head"><div><p className="eyebrow">MY INSPECTIONS</p><h2>Inspection requests</h2></div></div>
++    {error && <p className="ws-banner ws-banner-error" role="alert">{error}</p>}
++    {!error && rows === null && <p className="ws-banner ws-banner-info">Loading inspections…</p>}
++    {rows !== null && properties.size === 0 && <p className="ws-banner ws-banner-info">No inspection requests yet.</p>}
++    {[...properties].map(([propertyId, title]) => <article className="ws-prop-card" key={propertyId}><strong>{title}</strong><InspectionWorkflowPanel propertyId={propertyId} propertyTitle={title} triggerOnly /></article>)}
++  </section>;
++}
+diff --git a/docs/ESCROWPAY-INSPECTION-INTEGRATION.md b/docs/ESCROWPAY-INSPECTION-INTEGRATION.md
+index 6dffd00..280ab0f 100644
+--- a/docs/ESCROWPAY-INSPECTION-INTEGRATION.md
++++ b/docs/ESCROWPAY-INSPECTION-INTEGRATION.md
+@@ -44,7 +44,7 @@ EscrowPay also has its own funding and payout fees. Its dashboard controls who b
+ 
+ ## New/changed source files
+ 
+-- `supabase/migrations/20261225060000_inspection_escrowpay_gps.sql`
++- `supabase/migrations/20261225145325_inspection_escrowpay_gps.sql`
+ - `supabase/functions/inspection-payments/index.ts` (now creates EscrowPay transaction + hosted checkout)
+ - `supabase/functions/escrowpay-webhook/index.ts` (HMAC signature verification, event deduplication and payment/payout state updates)
+ - `supabase/functions/inspection-gps/index.ts` (server-side GPS distance validation)
+diff --git a/packages/data-access/src/client.ts b/packages/data-access/src/client.ts
+index 779bbc8..a9681d3 100644
+--- a/packages/data-access/src/client.ts
++++ b/packages/data-access/src/client.ts
+@@ -2781,23 +2781,33 @@ export async function reportInspectionDispute(client: TrueStaySupabaseClient, bo
+   return data;
+ }
+ 
++/** supabase-js hides the function's JSON error behind a generic "non-2xx" message. */
++async function functionError(error: unknown): Promise<Error> {
++  const response = (error as { context?: unknown }).context;
++  if (response instanceof Response) {
++    const body = await response.clone().json().catch(() => null) as { error?: string } | null;
++    if (body?.error) return new Error(body.error);
++  }
++  return error instanceof Error ? error : new Error("The request could not be completed.");
++}
++
+ export async function initializeInspectionPayment(client: TrueStaySupabaseClient, bookingId: string): Promise<{ checkoutUrl: string; reference: string }> {
+   const { data, error } = await client.functions.invoke("inspection-payments", { body: { bookingId } });
+-  if (error) throw error;
++  if (error) throw await functionError(error);
+   if (!data?.checkoutUrl) throw new Error(data?.error ?? "Payment checkout is not available.");
+   return data as { checkoutUrl: string; reference: string };
+ }
+ 
+ export async function issueInspectionQr(client: TrueStaySupabaseClient, bookingId: string): Promise<{ token: string; expiresAt: string }> {
+   const { data, error } = await client.functions.invoke("inspection-qr", { body: { action: "issue", bookingId } });
+-  if (error) throw error;
++  if (error) throw await functionError(error);
+   if (!data?.token) throw new Error(data?.error ?? "Inspection QR is not available yet.");
+   return data as { token: string; expiresAt: string };
+ }
+ 
+ export async function scanInspectionQr(client: TrueStaySupabaseClient, bookingId: string, token: string): Promise<void> {
+   const { data, error } = await client.functions.invoke("inspection-qr", { body: { action: "scan", bookingId, token } });
+-  if (error) throw error;
++  if (error) throw await functionError(error);
+   if (!data?.verified) throw new Error(data?.error ?? "QR verification failed.");
+ }
+ 
+@@ -2818,12 +2828,12 @@ export async function verifyInspectionGps(
+     longitude: location.longitude,
+     accuracyM: Math.ceil(location.accuracyM),
+   } });
+-  if (error) throw error;
++  if (error) throw await functionError(error);
+   if (!data?.verified) throw new Error(data?.error ?? "GPS verification failed.");
+ }
+ 
+ export async function releaseInspectionEscrow(client: TrueStaySupabaseClient, bookingId: string): Promise<void> {
+   const { data, error } = await client.functions.invoke("inspection-escrowpay-release", { body: { bookingId } });
+-  if (error) throw error;
++  if (error) throw await functionError(error);
+   if (!data?.accepted) throw new Error(data?.error ?? "Escrow release could not be started.");
+ }
+diff --git a/packages/types/src/index.ts b/packages/types/src/index.ts
+index 0bd0215..3c4ae67 100644
+--- a/packages/types/src/index.ts
++++ b/packages/types/src/index.ts
+@@ -668,3 +668,4 @@ export {
+   isInspectionSettlementReviewReady,
+ } from "./inspection-workflow.ts";
+ export type { InspectionPaymentState, InspectionWorkflowState } from "./inspection-workflow.ts";
++export * from "./inspection-status.ts";
+diff --git a/packages/types/src/inspection-status.ts b/packages/types/src/inspection-status.ts
+new file mode 100644
+index 0000000..a9fa7a0
+--- /dev/null
++++ b/packages/types/src/inspection-status.ts
+@@ -0,0 +1,47 @@
++export interface InspectionStatusInput {
++  workflow_state: string;
++  payment_state: string;
++  scheduled_at: string;
++  availability_end_at?: string | null;
++  qr_token_hash?: string | null;
++}
++
++/** "request": open the request form. "pay": start or resume checkout. */
++export type InspectionAction = "request" | "pay" | "none";
++
++export interface InspectionStatus { label: string; action: InspectionAction }
++
++const status = (label: string, action: InspectionAction = "none"): InspectionStatus => ({ label, action });
++
++/** Tenant-facing label, derived only from stored booking state. */
++export function inspectionTenantStatus(booking: InspectionStatusInput | null | undefined, now = Date.now()): InspectionStatus {
++  if (!booking) return status("Book an Inspection", "request");
++  const { workflow_state: workflow, payment_state: payment } = booking;
++  if (workflow === "rejected") return status("Request Declined", "request");
++  if (workflow === "cancelled") return status(payment === "refunded" ? "Payment Refunded" : "Request Cancelled", "request");
++  if (workflow === "disputed") return status("Under Review");
++  if (workflow === "completed") return status("Inspection Completed", "request");
++  if (workflow === "ready_for_release") return status("Inspection Completed");
++  if (workflow === "awaiting_confirmation") return status("Inspection Confirmed");
++  if (workflow === "scheduled") return status(booking.qr_token_hash ? "Inspection Confirmed" : "Payment Successful");
++  if (payment === "pending") return status("Payment Processing", "pay");
++  const end = new Date(booking.availability_end_at ?? booking.scheduled_at).getTime();
++  if (end <= now) return status("Request Expired \u2013 Book Again", "request");
++  if (workflow === "accepted_awaiting_payment") return status(payment === "failed" ? "Payment Failed \u2013 Retry" : "Make Payment", "pay");
++  if (workflow === "proposed") return status("New Time Proposed");
++  if (workflow === "requested") return status("Reviewing Request");
++  return status("Book an Inspection", "request");
++}
++
++/** The booking that should drive the button when a tenant has several. Input is newest first. */
++export function pickCurrentInspection<T extends InspectionStatusInput>(rows: T[], now = Date.now()): T | null {
++  const rank = (row: T) => {
++    if (["scheduled", "awaiting_confirmation", "ready_for_release", "disputed"].includes(row.workflow_state)) return 3;
++    if (row.payment_state === "pending") return 3;
++    const live = new Date(row.availability_end_at ?? row.scheduled_at).getTime() > now;
++    if (live && row.workflow_state === "accepted_awaiting_payment") return 2;
++    if (live && ["requested", "proposed"].includes(row.workflow_state)) return 1;
++    return 0;
++  };
++  return rows.reduce<T | null>((best, row) => (!best || rank(row) > rank(best) ? row : best), null);
++}
+diff --git a/packages/types/test/inspection-status.test.ts b/packages/types/test/inspection-status.test.ts
+new file mode 100644
+index 0000000..e6ef362
+--- /dev/null
++++ b/packages/types/test/inspection-status.test.ts
+@@ -0,0 +1,27 @@
++import assert from "node:assert/strict";
++import test from "node:test";
++import { inspectionTenantStatus, pickCurrentInspection } from "../src/inspection-status.ts";
++
++const now = Date.parse("2027-01-01T00:00:00Z");
++const row = (workflow_state: string, payment_state = "unpaid", end = "2027-01-02T00:00:00Z") =>
++  ({ workflow_state, payment_state, scheduled_at: end, availability_end_at: end });
++const label = (booking: ReturnType<typeof row> | null) => inspectionTenantStatus(booking, now).label;
++
++test("labels follow database state", () => {
++  assert.equal(label(null), "Book an Inspection");
++  assert.equal(label(row("requested")), "Reviewing Request");
++  assert.equal(label(row("accepted_awaiting_payment")), "Make Payment");
++  assert.equal(label(row("accepted_awaiting_payment", "pending")), "Payment Processing");
++  assert.equal(label(row("scheduled", "paid")), "Payment Successful");
++  assert.equal(label(row("completed", "paid")), "Inspection Completed");
++});
++
++test("declined and expired requests cannot be paid", () => {
++  assert.notEqual(inspectionTenantStatus(row("rejected"), now).action, "pay");
++  assert.equal(inspectionTenantStatus(row("accepted_awaiting_payment", "unpaid", "2026-12-01T00:00:00Z"), now).action, "request");
++});
++
++test("accepted booking outranks a newer pending request", () => {
++  const rows = [row("requested"), row("accepted_awaiting_payment")];
++  assert.equal(pickCurrentInspection(rows, now)?.workflow_state, "accepted_awaiting_payment");
++});
+diff --git a/supabase/functions/escrowpay-webhook/index.ts b/supabase/functions/escrowpay-webhook/index.ts
+index eb3a1b5..bfbca21 100644
+--- a/supabase/functions/escrowpay-webhook/index.ts
++++ b/supabase/functions/escrowpay-webhook/index.ts
+@@ -91,9 +91,16 @@ Deno.serve(async (req) => {
+       .select("id,total_due_minor,agent_fee_minor,tenant_user_id,settlement_state,payment_state,workflow_state,agent_user_id,escrowpay_transaction_id,escrowpay_agent_payout_completed_at,escrowpay_platform_payout_completed_at")
+       .eq("id", intent.booking_id).single();
+     if (bookingError || !booking) throw new Error("Inspection booking not found.");
++    // Late events from a superseded (expired or cancelled) attempt must not touch the current one.
++    if (booking.escrowpay_transaction_id && booking.escrowpay_transaction_id !== transactionId && ["transaction.expired", "transaction.cancelled", "charge.failed"].includes(event.type)) {
++      await admin.from("escrowpay_webhook_events").update({ processed_at: new Date().toISOString(), processing_error: "Superseded payment attempt." }).eq("event_id", eventId);
++      return new Response("ok", { status: 200 });
++    }
+     if (booking.escrowpay_transaction_id && booking.escrowpay_transaction_id !== transactionId) throw new Error("Transaction ID does not match booking.");
+ 
+-    if (event.type === "transaction.funded") {
++    if (event.type === "transaction.funded" && ["paid", "refunded"].includes(booking.payment_state)) {
++      // A replayed funding event must not move an inspection backwards.
++    } else if (event.type === "transaction.funded") {
+       const live = await providerGet(`/transactions/${encodeURIComponent(transactionId)}`);
+       const amount = asMinor(live.amount_minor ?? live.amountMinor ?? intent.amount_minor);
+       const funded = asMinor(live.funded_minor ?? live.fundedMinor ?? amount);
+diff --git a/supabase/functions/inspection-escrowpay-release/index.ts b/supabase/functions/inspection-escrowpay-release/index.ts
+index 0ce2f3f..fff4033 100644
+--- a/supabase/functions/inspection-escrowpay-release/index.ts
++++ b/supabase/functions/inspection-escrowpay-release/index.ts
+@@ -21,7 +21,8 @@ async function release(transactionId: string, amountMinor: number, beneficiaryPa
+     const code = String(result?.error?.code ?? result?.code ?? "");
+     const message = String(result?.message ?? result?.error?.message ?? "");
+     // Idempotent replay: treat an already-completed/duplicate release as accepted.
+-    if (response.status === 409 || /already|duplicate|idempot/i.test(code + " " + message)) return { replayed: true, data: result.data ?? result };
++    // A bare 409 or idempotency conflict is not proof of release.
++    if (/already[ _-]?(been[ _-])?released/i.test(code + " " + message)) return { replayed: true, data: result.data ?? result };
+     console.error("EscrowPay release API error", { status: response.status, code });
+     throw new Error("Escrow release could not be completed. Please try again or contact support.");
+   }
+@@ -67,14 +68,6 @@ Deno.serve(async (req) => {
+       return reply({ error: "Booking fee snapshot is inconsistent. Contact support." }, 409);
+     }
+ 
+-    // Verify platform payout account before any release.
+-    const { data: platformLink, error: platformLinkError } = await admin.from("escrowpay_party_links")
+-      .select("party_id,payout_account_id,party_status,payout_account_status").eq("party_id", platformPartyId).maybeSingle();
+-    if (platformLinkError) throw platformLinkError;
+-    if (!platformLink?.party_id || platformLink.party_status !== "verified" || platformLink.payout_account_id !== platformPayoutAccountId || platformLink.payout_account_status !== "verified") {
+-      return reply({ error: "TrueStay payout account is not verified. Release cannot be started." }, 409);
+-    }
+-
+     let managerPartyId: string | null = null;
+     if (managerFee > 0) {
+       const { data: managerLink, error: managerLinkError } = await admin.from("escrowpay_party_links").select("party_id,payout_account_id,party_status,payout_account_status").eq("user_id", booking.agent_user_id).maybeSingle();
+diff --git a/supabase/functions/inspection-payments/index.ts b/supabase/functions/inspection-payments/index.ts
+index 43171fc..eff755a 100644
+--- a/supabase/functions/inspection-payments/index.ts
++++ b/supabase/functions/inspection-payments/index.ts
+@@ -36,6 +36,8 @@ Deno.serve(async (req) => {
+   if (req.method !== "POST") return reply({ error: "Method not allowed" }, 405);
+   if (Deno.env.get("ESCROWPAY_INSPECTION_ENABLED") !== "true") return reply({ error: "EscrowPay inspection payments are not enabled. Complete sandbox onboarding and UAT first." }, 503);
+ 
++  let lockedBookingId = "";
++  let resetAdmin: ReturnType<typeof createClient> | null = null;
+   const url = Deno.env.get("SUPABASE_URL"), anon = Deno.env.get("SUPABASE_ANON_KEY"), service = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY");
+   const appUrl = Deno.env.get("APP_BASE_URL");
+   const platformPartyId = Deno.env.get("ESCROWPAY_PLATFORM_PARTY_ID");
+@@ -54,11 +56,12 @@ Deno.serve(async (req) => {
+     const bookingId = typeof body.bookingId === "string" ? body.bookingId : "";
+     if (!isUuid(bookingId)) return reply({ error: "A valid bookingId is required" }, 400);
+     const { data: booking, error: bookingError } = await admin.from("inspection_bookings")
+-      .select("id,tenant_user_id,agent_user_id,property_id,workflow_state,payment_state,total_due_minor,agent_fee_minor,platform_fee_minor,currency,property_label,escrowpay_transaction_id")
++      .select("id,tenant_user_id,agent_user_id,property_id,workflow_state,payment_state,total_due_minor,agent_fee_minor,platform_fee_minor,currency,property_label,escrowpay_transaction_id,scheduled_at,availability_end_at")
+       .eq("id", bookingId).single();
+     if (bookingError || !booking) return reply({ error: "Booking not found" }, 404);
+     if (booking.tenant_user_id !== auth.user.id) return reply({ error: "Only the requesting tenant can pay" }, 403);
+-    if (booking.workflow_state !== "accepted_awaiting_payment" || booking.payment_state !== "unpaid") return reply({ error: "This booking is not awaiting payment. Contact support if a previous attempt expired or failed." }, 409);
++    if (booking.workflow_state !== "accepted_awaiting_payment" || !["unpaid", "pending", "failed"].includes(booking.payment_state)) return reply({ error: "This booking is not awaiting payment." }, 409);
++    if (booking.payment_state !== "pending" && new Date(booking.availability_end_at ?? booking.scheduled_at).getTime() <= Date.now()) return reply({ error: "This inspection request has expired. Please book again." }, 409);
+     const total = Number(booking.total_due_minor ?? 0);
+     const managerFee = Number(booking.agent_fee_minor ?? 0);
+     const platformFee = Number(booking.platform_fee_minor ?? 100000);
+@@ -75,19 +78,32 @@ Deno.serve(async (req) => {
+       return reply({ checkoutUrl: existing.checkout_url, reference: existing.provider_reference, reused: true });
+     }
+ 
++    if (booking.payment_state === "pending") return reply({ error: "Your payment is already being processed. Refresh in a moment." }, 409);
++
++    // A failed charge may leave the provider transaction open. Reuse it so the tenant cannot fund two transactions.
++    const { data: previous, error: previousError } = await admin.from("inspection_payment_intents")
++      .select("id,checkout_url,provider_reference,provider_transaction_id")
++      .eq("booking_id", bookingId).eq("provider", "escrowpay").order("created_at", { ascending: false });
++    if (previousError) throw previousError;
++    const last = previous?.[0];
++    if (booking.payment_state === "failed" && last?.provider_transaction_id && last.checkout_url) {
++      const live = await escrowRequest(`/transactions/${encodeURIComponent(last.provider_transaction_id)}`, "GET");
++      const liveStatus = String(live.status ?? "").toLowerCase();
++      if (liveStatus === "funded") return reply({ error: "EscrowPay has received this payment. Confirmation is pending; do not pay again." }, 409);
++      if (!["expired", "cancelled"].includes(liveStatus)) {
++        const { error: intentError } = await admin.from("inspection_payment_intents").update({ status: "pending" }).eq("id", last.id);
++        if (intentError) throw intentError;
++        const { error: resumeError } = await admin.from("inspection_bookings").update({ payment_state: "pending" }).eq("id", bookingId).eq("payment_state", "failed");
++        if (resumeError) throw resumeError;
++        return reply({ checkoutUrl: last.checkout_url, reference: last.provider_reference, reused: true });
++      }
++    }
++
+     const { data: tenantLink, error: tenantLinkError } = await admin.from("escrowpay_party_links")
+       .select("party_id,party_status").eq("user_id", auth.user.id).maybeSingle();
+     if (tenantLinkError) throw tenantLinkError;
+     if (!tenantLink?.party_id || tenantLink.party_status !== "verified") return reply({ error: "Your EscrowPay identity setup is incomplete. Please contact TrueStay support." }, 409);
+ 
+-    const { data: platformLink, error: platformLinkError } = await admin.from("escrowpay_party_links")
+-      .select("party_id,payout_account_id,party_status,payout_account_status")
+-      .eq("party_id", platformPartyId).maybeSingle();
+-    if (platformLinkError) throw platformLinkError;
+-    if (!platformLink?.party_id || platformLink.party_status !== "verified" || platformLink.payout_account_id !== platformPayoutAccountId || platformLink.payout_account_status !== "verified") {
+-      return reply({ error: "TrueStay payment receiving account is not ready. Please contact support." }, 503);
+-    }
+-
+     let beneficiaries: Array<{ party_id: string; amount_minor: number; payout_account_id: string }> = [];
+     if (managerFee > 0) {
+       const { data: managerLink, error: managerLinkError } = await admin.from("escrowpay_party_links")
+@@ -106,11 +122,13 @@ Deno.serve(async (req) => {
+       beneficiaries = [];
+     }
+ 
+-    const reference = `TS-INSP-${bookingId.replaceAll("-", "").slice(0, 24)}`;
++    // Each new attempt needs its own reference and idempotency keys.
++    const attempt = (previous?.length ?? 0) + 1;
++    const reference = `TS-INSP-${bookingId.replaceAll("-", "").slice(0, 24)}${attempt > 1 ? `-${attempt}` : ""}`;
+     // Concurrency guard: only one process may move this booking from unpaid -> pending.
+     const { data: lockBooking, error: lockError } = await admin.from("inspection_bookings")
+-      .update({ payment_state: "pending", payment_reference: reference, updated_at: new Date().toISOString() })
+-      .eq("id", bookingId).eq("workflow_state", "accepted_awaiting_payment").eq("payment_state", "unpaid")
++      .update({ payment_state: "pending", payment_reference: reference, escrowpay_transaction_id: null, updated_at: new Date().toISOString() })
++      .eq("id", bookingId).eq("workflow_state", "accepted_awaiting_payment").in("payment_state", ["unpaid", "failed"])
+       .select("id").maybeSingle();
+     if (lockError) throw lockError;
+     if (!lockBooking) {
+@@ -124,6 +142,9 @@ Deno.serve(async (req) => {
+       return reply({ error: "A payment attempt is already in progress. Refresh and try again." }, 409);
+     }
+ 
++    lockedBookingId = bookingId;
++    resetAdmin = admin;
++
+     const transactionBody: Record<string, unknown> = {
+       type: "standard",
+       amount_minor: total,
+@@ -198,6 +219,12 @@ Deno.serve(async (req) => {
+     return reply({ checkoutUrl, reference, provider: "escrowpay", channel: "bank_transfer" });
+   } catch (error) {
+     console.error("inspection EscrowPay initialization failed", error);
++    // Release our own lock if no provider transaction was recorded. Same idempotency keys make the retry safe.
++    if (resetAdmin && lockedBookingId) {
++      const { error: resetError } = await resetAdmin.from("inspection_bookings").update({ payment_state: "unpaid" })
++        .eq("id", lockedBookingId).eq("payment_state", "pending").is("escrowpay_transaction_id", null);
++      if (resetError) console.error("could not reset payment lock", resetError);
++    }
+     return reply({ error: "Unable to initialize EscrowPay checkout. Please try again or contact support." }, 502);
+   }
+ });
+diff --git a/supabase/migrations/20261225000100_property_rent_period_and_public_poster_metadata.sql b/supabase/migrations/20261225000100_property_rent_period_and_public_poster_metadata.sql
+deleted file mode 100644
+index 02a4423..0000000
+--- a/supabase/migrations/20261225000100_property_rent_period_and_public_poster_metadata.sql
++++ /dev/null
+@@ -1,50 +0,0 @@
+--- TrueStay rent period and public poster metadata.
+-
+-ALTER TABLE public.properties
+-  ADD COLUMN IF NOT EXISTS rent_period text NOT NULL DEFAULT 'monthly';
+-
+-DO $$
+-BEGIN
+-  IF NOT EXISTS (
+-    SELECT 1 FROM pg_constraint
+-    WHERE conname = 'properties_rent_period_check'
+-      AND conrelid = 'public.properties'::regclass
+-  ) THEN
+-    ALTER TABLE public.properties
+-      ADD CONSTRAINT properties_rent_period_check
+-      CHECK (rent_period IN ('monthly', 'yearly'));
+-  END IF;
+-END $$;
+-
+-CREATE OR REPLACE VIEW public.public_properties
+-WITH (security_invoker = true) AS
+-SELECT
+-  p.id, p.slug, p.title, p.description, p.purpose, p.property_type,
+-  p.price_minor, p.currency, p.bedrooms, p.bathrooms, p.toilets,
+-  p.state, p.city, p.area, p.published_at, p.created_at,
+-  COALESCE(pa.status, 'unverified'::public.authorization_status)
+-    AS authorization_status,
+-  p.maintenance_fee_minor,
+-  p.rent_period,
+-  p.updated_at AS last_updated_at,
+-  CASE
+-    WHEN pr.primary_role::text = 'agent' THEN 'agent'
+-    WHEN pr.primary_role::text = 'landlord' THEN 'landlord'
+-    WHEN EXISTS (
+-      SELECT 1 FROM public.user_roles ur
+-      WHERE ur.user_id = p.created_by_user_id
+-        AND ur.role::text = 'agent'
+-    ) THEN 'agent'
+-    ELSE 'landlord'
+-  END AS poster_type
+-FROM public.properties p
+-LEFT JOIN public.profiles pr
+-  ON pr.id = p.created_by_user_id
+-LEFT JOIN LATERAL (
+-  SELECT pa1.status
+-  FROM public.property_authorizations pa1
+-  WHERE pa1.property_id = p.id
+-  ORDER BY pa1.created_at DESC
+-  LIMIT 1
+-) pa ON true
+-WHERE p.status = 'published'::public.property_status;
+diff --git a/supabase/migrations/20261225060000_inspection_escrowpay_gps.sql b/supabase/migrations/20261225145325_inspection_escrowpay_gps.sql
+similarity index 100%
+rename from supabase/migrations/20261225060000_inspection_escrowpay_gps.sql
+rename to supabase/migrations/20261225145325_inspection_escrowpay_gps.sql

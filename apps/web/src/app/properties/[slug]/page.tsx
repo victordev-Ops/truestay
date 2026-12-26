@@ -29,12 +29,7 @@ async function loadProperty(slug: string): Promise<PublicProperty | null> {
   const client = getSupabasePublicServerClient();
   if (!client) return null;
 
-  try {
-    return await getPublishedPropertyBySlug(client, slug);
-  } catch (error) {
-    console.error("Failed to load published property", error);
-    return null;
-  }
+  return getPublishedPropertyBySlug(client, slug);
 }
 
 export async function generateMetadata({

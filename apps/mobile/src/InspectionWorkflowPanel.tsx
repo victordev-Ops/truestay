@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState, type FormEvent } from "react";
+import { useCallback, useEffect, useId, useState, type FormEvent } from "react";
 import { createPortal } from "react-dom";
 import { InspectionQrScanner } from "./InspectionQrScanner";
 import { QRCodeSVG } from "qrcode.react";
@@ -10,6 +10,7 @@ import {
   listMyTenantInspections, reportInspectionDispute, requestTenantInspection,
   setPropertyInspectionFee, verifyInspectionGps, releaseInspectionEscrow, initializeInspectionPayment, scanInspectionQr, type InspectionBookingRow, type TrueStaySupabaseClient,
 } from "@truestay/data-access";
+import { inspectionTenantStatus, pickCurrentInspection } from "@truestay/types";
 
 const LIVE_PAYMENTS_ENABLED = import.meta.env.VITE_ESCROWPAY_ENABLED === "true";
 const naira = (minor: number) => new Intl.NumberFormat("en-NG", { style: "currency", currency: "NGN", maximumFractionDigits: 0 }).format(minor / 100);
@@ -36,6 +37,8 @@ export function InspectionWorkflowPanel({ client, propertyId, propertyTitle, tri
   const [disputeReasons, setDisputeReasons] = useState<Record<string, string>>({});
   const [managerMessages, setManagerMessages] = useState<Record<string, string>>({});
   const [busy, setBusy] = useState(false);
+  const [loaded, setLoaded] = useState(false);
+  const instanceId = useId();
   const [message, setMessage] = useState("");
   const [error, setError] = useState("");
 
@@ -49,17 +52,18 @@ export function InspectionWorkflowPanel({ client, propertyId, propertyTitle, tri
         getPublicInspectionFeeConfig(client, propertyId),
         id ? listMyTenantInspections(client, id) : Promise.resolve([]),
       ]);
+      setLoaded(true);
       setFee(config.feeMinor);
       setFeeAvailable(config.available);
       setTenantRows(ownRows.filter((row) => row.property_id === propertyId));
       return;
     }
-    if (!id) return;
+    if (!id) { setLoaded(true); return; }
     const [feeConfig, tenants, managers, canManage] = await Promise.all([
       getPublicInspectionFeeConfig(client, propertyId), listMyTenantInspections(client, id),
       listManagedInspectionRequests(client), client.rpc("can_manage_property", { _property_id: propertyId, _user_id: id }),
     ]);
-    setFee(feeConfig.feeMinor); setFeeAvailable(feeConfig.available); setFeeInput(feeConfig.feeMinor ? String(feeConfig.feeMinor / 100) : ""); setIsManager(Boolean(canManage.data));
+    setFee(feeConfig.feeMinor); setFeeAvailable(feeConfig.available); setFeeInput(feeConfig.feeMinor ? String(feeConfig.feeMinor / 100) : ""); setIsManager(Boolean(canManage.data)); setLoaded(true);
     setTenantRows(tenants.filter((row) => row.property_id === propertyId));
     setManagerRows(managers.filter((row) => row.property_id === propertyId));
     const paidBooking = tenants.find((row) => row.property_id === propertyId && row.payment_state === "paid" && ["scheduled", "awaiting_confirmation", "ready_for_release"].includes(row.workflow_state));
@@ -74,10 +78,18 @@ export function InspectionWorkflowPanel({ client, propertyId, propertyTitle, tri
   useEffect(() => { void refresh().catch((cause) => setError(cause instanceof Error ? cause.message : "Could not load inspection bookings.")); }, [refresh]);
   useEffect(() => {
     if (!client) return;
-    const channel = client.channel(`inspection-mobile-${propertyId}`)
-      .on("postgres_changes", { event: "*", schema: "public", table: "inspection_bookings", filter: `property_id=eq.${propertyId}` }, () => { void refresh(); })
-      .on("postgres_changes", { event: "*", schema: "public", table: "inspection_booking_events" }, () => { void refresh(); })
-      .subscribe();
+    // Unique topic per instance: supabase-js rejects new listeners on an already subscribed channel.
+    if (!userId) return;
+    const filter = triggerOnly ? `tenant_user_id=eq.${userId}` : `property_id=eq.${propertyId}`;
+    const reload = () => { void refresh().catch(() => undefined); };
+    const channel = client.channel(`inspection-mobile-${propertyId}-${instanceId}`)
+      .on("postgres_changes", { event: "*", schema: "public", table: "inspection_bookings", filter }, reload)
+      .on("postgres_changes", { event: "*", schema: "public", table: "inspection_payment_intents", ...(triggerOnly ? { filter } : {}) }, reload)
+      .subscribe((state) => {
+        // Also fires after a reconnect, which recovers any events missed while offline.
+        if (state === "SUBSCRIBED") reload();
+        else if (state === "CHANNEL_ERROR" || state === "TIMED_OUT") console.warn("Inspection live updates unavailable; polling instead.", state);
+      });
     const poll = window.setInterval(() => {
       if (document.visibilityState === "visible") void refresh().catch(() => undefined);
     }, 15000);
@@ -88,8 +100,9 @@ export function InspectionWorkflowPanel({ client, propertyId, propertyTitle, tri
       document.removeEventListener("visibilitychange", onVisible);
       void client.removeChannel(channel);
     };
-  }, [client, propertyId, refresh]);
-  const latest = tenantRows[0] ?? null;
+  }, [client, propertyId, refresh, userId, triggerOnly, instanceId]);
+  const latest = pickCurrentInspection(tenantRows);
+  const status = inspectionTenantStatus(latest);
 
   useEffect(() => {
     if (!modalOpen) return;
@@ -147,7 +160,7 @@ export function InspectionWorkflowPanel({ client, propertyId, propertyTitle, tri
   return <section className={`inspection-mobile-panel${triggerOnly ? " inspection-trigger-only" : ""}`}>
     {!triggerOnly && <><span className="inspection-mobile-eyebrow">PROPERTY VISIT</span><h2>Book an inspection</h2><p>Request a visit for {propertyTitle}. The property manager must accept your preferred time before payment.</p></>}
     {!userId ? <><button type="button" className="btn btn-primary inspection-mobile-open" disabled>Book an Inspection</button><p>Sign in to request an inspection.</p></> : <>
-      <button type="button" className="btn btn-primary inspection-mobile-open" onClick={() => setModalOpen(true)}>Book an Inspection</button>
+      <button type="button" className="btn btn-primary inspection-mobile-open" aria-live="polite" disabled={busy || !loaded || status.action === "none" || (status.action === "pay" && !LIVE_PAYMENTS_ENABLED)} onClick={() => { if (status.action === "request") setModalOpen(true); else if (status.action === "pay" && latest) void perform(async () => { const result = await initializeInspectionPayment(client, latest.id); await Browser.open({ url: result.checkoutUrl }); }, "Opening EscrowPay bank-transfer checkout…"); }}>{busy ? "Please wait…" : loaded ? status.label : "Checking status…"}</button>
       {modalOpen && createPortal(<div className="inspection-modal-backdrop" role="presentation" onMouseDown={(event) => { if (event.target === event.currentTarget) setModalOpen(false); }}>
         <section className="inspection-modal-card" role="dialog" aria-modal="true" aria-labelledby="inspection-mobile-modal-title">
           <div className="inspection-modal-heading"><h3 id="inspection-mobile-modal-title">Book an Inspection</h3><button type="button" className="btn btn-secondary" onClick={() => setModalOpen(false)}>Close</button></div>
@@ -157,9 +170,9 @@ export function InspectionWorkflowPanel({ client, propertyId, propertyTitle, tri
       </form>
         </section>
       </div>, document.body)}
-      {latest && <article className="inspection-mobile-card"><h3>Your request · {latest.workflow_state.replaceAll("_", " ")}</h3><p>{latest.workflow_state === "requested" && latest.availability_end_at ? `Available ${when(latest.scheduled_at)} – ${when(latest.availability_end_at)}` : when(latest.scheduled_at)}</p>{latest.manager_message && <p className="inspection-mobile-note">Manager's appointment terms: {latest.manager_message}</p>}
+      {latest && <article className="inspection-mobile-card"><h3>Your request · {status.label}</h3><p>{latest.workflow_state === "requested" && latest.availability_end_at ? `Available ${when(latest.scheduled_at)} – ${when(latest.availability_end_at)}` : when(latest.scheduled_at)}</p>{latest.manager_message && <p className="inspection-mobile-note">Manager's appointment terms: {latest.manager_message}</p>}
         {latest.workflow_state === "proposed" && latest.proposed_scheduled_at && <><p>Proposed: {when(latest.proposed_scheduled_at)}</p><button className="btn btn-primary" disabled={busy} onClick={() => void perform(() => acceptProposedInspectionTime(client, latest.id), "New time accepted.")}>Accept proposed time</button></>}
-        {latest.workflow_state === "accepted_awaiting_payment" && <><p>{naira(latest.total_due_minor ?? 0)} total, including ₦1,000 TrueStay fee.</p>{LIVE_PAYMENTS_ENABLED ? <button className="btn btn-primary" disabled={busy} onClick={() => void perform(async () => { const result = await initializeInspectionPayment(client, latest.id); await Browser.open({ url: result.checkoutUrl }); }, "Opening EscrowPay bank-transfer checkout…")}>Pay with EscrowPay</button> : <p className="inspection-mobile-note">EscrowPay checkout is not enabled yet. Do not transfer money manually.</p>}</>}
+        {status.action === "pay" && <><p>{naira(latest.total_due_minor ?? 0)} total, including ₦1,000 TrueStay fee.</p>{LIVE_PAYMENTS_ENABLED ? <button className="btn btn-primary" disabled={busy} onClick={() => void perform(async () => { const result = await initializeInspectionPayment(client, latest.id); await Browser.open({ url: result.checkoutUrl }); }, "Opening EscrowPay bank-transfer checkout…")}>Pay with EscrowPay</button> : <p className="inspection-mobile-note">EscrowPay checkout is not enabled yet. Do not transfer money manually.</p>}</>}
         {latest.payment_state === "paid" && latest.workflow_state === "scheduled" && <><p>Payment verified. No funds have been released to the agent.</p>{exactAddress && <p>Private inspection address: <strong>{exactAddress}</strong></p>}{exactCoordinates && <p>Private GPS pin: {exactCoordinates.latitude.toFixed(6)}, {exactCoordinates.longitude.toFixed(6)} · <a href={`https://www.google.com/maps/dir/?api=1&destination=${exactCoordinates.latitude},${exactCoordinates.longitude}`} target="_blank" rel="noreferrer">Open directions</a></p>}<button className="btn btn-primary" disabled={busy} onClick={() => void perform(async () => { const { data, error: invokeError } = await client.functions.invoke("inspection-qr", { body: { action: "issue", bookingId: latest.id } }); if (invokeError || !data?.token) throw new Error(data?.error ?? invokeError?.message ?? "QR unavailable"); setQrTokens((current) => ({ ...current, [latest.id]: data.token })); }, "Check-in code generated.")}>Generate check-in code</button>{qrTokens[latest.id] && <div className="inspection-mobile-token"><small>Show this one-time code to the assigned agent</small><QRCodeSVG value={qrTokens[latest.id]} size={220} level="H" includeMargin /> <code>{qrTokens[latest.id]}</code></div>}</>}
         {latest.gps_verified_at && !latest.tenant_confirmed_at && <button className="btn btn-primary" disabled={busy} onClick={() => void perform(() => confirmInspectionAttendance(client, latest.id), "Your attendance was confirmed.")}>Confirm inspection took place</button>}
         {latest.workflow_state === "ready_for_release" && <p className="inspection-mobile-note">Both parties confirmed attendance. The booking is eligible for EscrowPay release; the listing manager can now submit the release request.</p>}

@@ -17,6 +17,7 @@ type LeafletMap = {
   invalidateSize(): void;
 };
 type LeafletTileLayer = {
+  remove(): unknown;
   addTo(map: LeafletMap): unknown;
   on(event: string, callback: () => void): LeafletTileLayer;
 };
@@ -37,33 +38,22 @@ const FALLBACK_TILES = "https://{s}.basemaps.cartocdn.com/light_all/{z}/{x}/{y}{
 let leafletLoader: Promise<LeafletApi> | null = null;
 function loadLeaflet(): Promise<LeafletApi> {
   if (typeof window === "undefined") return Promise.reject(new Error("Map can only load in a browser."));
-  if (window.L) return Promise.resolve(window.L);
   if (leafletLoader) return leafletLoader;
 
-  leafletLoader = new Promise<LeafletApi>((resolve, reject) => {
-    if (!document.querySelector('link[data-truestay-leaflet="css"]')) {
-      const link = document.createElement("link");
-      link.rel = "stylesheet";
-      link.href = LEAFLET_CSS;
-      link.dataset.truestayLeaflet = "css";
-      document.head.appendChild(link);
-    }
-    const existing = document.querySelector<HTMLScriptElement>('script[data-truestay-leaflet="js"]');
-    const script = existing ?? document.createElement("script");
-    const onLoad = () => window.L ? resolve(window.L) : reject(new Error("Leaflet loaded but its map API was not found."));
-    const onError = () => reject(new Error("Could not load the map library. Check your internet connection."));
-    script.addEventListener("load", onLoad, { once: true });
-    script.addEventListener("error", onError, { once: true });
-    if (!existing) {
-      script.src = LEAFLET_JS;
-      script.async = true;
-      script.dataset.truestayLeaflet = "js";
-      document.head.appendChild(script);
-    }
-  }).catch((error: unknown) => {
-    leafletLoader = null;
-    throw error;
+  // Wait for the stylesheet as well as the script: without Leaflet's CSS the tiles render as a broken grid.
+  const addAsset = (tag: "link" | "script", url: string) => new Promise<void>((resolve, reject) => {
+    const element = document.createElement(tag);
+    element.onload = () => resolve();
+    element.onerror = () => { element.remove(); reject(new Error("Could not load the map library. Check your internet connection.")); };
+    if (element instanceof HTMLLinkElement) { element.rel = "stylesheet"; element.href = url; }
+    else element.src = url;
+    document.head.appendChild(element);
   });
+  const addWithFallback = (tag: "link" | "script", url: string) =>
+    addAsset(tag, url).catch(() => addAsset(tag, url.replace("https://unpkg.com/", "https://cdn.jsdelivr.net/npm/")));
+  leafletLoader = Promise.all([addWithFallback("link", LEAFLET_CSS), addWithFallback("script", LEAFLET_JS)])
+    .then(() => { if (!window.L) throw new Error("Leaflet loaded but its map API was not found."); return window.L; })
+    .catch((error: unknown) => { leafletLoader = null; throw error; });
   return leafletLoader;
 }
 
@@ -174,13 +164,15 @@ export function PropertyLocationPicker({
         const [url, options, label] = sources[index];
         let loaded = false;
         let fallbackQueued = false;
-        const layer = L.tileLayer(url, options);
+        // OSM blocks tile requests that arrive without a Referer.
+        const layer = L.tileLayer(url, { referrerPolicy: "strict-origin-when-cross-origin", ...options });
         const tryFallback = () => {
           if (loaded || fallbackQueued || index >= 2 || !active) return;
           fallbackQueued = true;
           window.setTimeout(() => {
             if (loaded || !active) return;
             setMapStatus(`${label} tiles unavailable. Trying another map provider…`);
+            layer.remove();
             addTileLayer(index + 1);
           }, 800);
         };

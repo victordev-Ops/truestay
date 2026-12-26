@@ -35,6 +35,7 @@ import {
 import { HomePropertyCard } from "./PropertyCards";
 import { useDiscoveryFeed, type NavigationHandler } from "./discovery-feed";
 import { AgentWorkspace } from "./AgentWorkspace";
+import { TenantInspections } from "./TenantInspections";
 
 type PropertyTab = "all" | "published" | "draft" | "inactive";
 
@@ -354,6 +355,7 @@ export function DashboardView({
       ) : (
         <>
       <div className="section-inner ws-main">
+        {activeRole === "tenant" && authUserId && client && <TenantInspections client={client} userId={authUserId} />}
         <section className="ws-section ws-discovery-feed" aria-labelledby="ws-discovery-title">
           <div className="ws-section-head">
             <div>
