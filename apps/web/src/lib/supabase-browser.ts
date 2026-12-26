@@ -5,6 +5,19 @@ import {
 
 let cachedClient: TrueStaySupabaseClient | null = null;
 
+function readSupabaseEnv(): { url: string; publishableKey: string } | null {
+  const url = process.env.NEXT_PUBLIC_SUPABASE_URL?.trim();
+  const publishableKey = process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY?.trim();
+  if (!url || !publishableKey) return null;
+  try {
+    const parsed = new URL(url);
+    if (parsed.protocol !== "https:" && parsed.protocol !== "http:") return null;
+  } catch {
+    return null;
+  }
+  return { url: url.replace(/\/+$/, ""), publishableKey };
+}
+
 /**
  * Shared browser client for the web app.
  *
@@ -14,23 +27,21 @@ let cachedClient: TrueStaySupabaseClient | null = null;
  * onboarding.
  */
 export function getSupabaseBrowserClient(): TrueStaySupabaseClient | null {
-  const url = process.env.NEXT_PUBLIC_SUPABASE_URL;
-  const publishableKey = process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY;
-
-  if (!url || !publishableKey) {
-    return null;
-  }
+  const env = readSupabaseEnv();
+  if (!env) return null;
 
   if (!cachedClient) {
-    cachedClient = createWebBrowserClient({ url, publishableKey });
+    try {
+      cachedClient = createWebBrowserClient(env);
+    } catch (error) {
+      console.error("Could not initialise the browser Supabase client", error);
+      return null;
+    }
   }
 
   return cachedClient;
 }
 
 export function isSupabaseConfigured(): boolean {
-  return Boolean(
-    process.env.NEXT_PUBLIC_SUPABASE_URL &&
-      process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY,
-  );
+  return readSupabaseEnv() !== null;
 }

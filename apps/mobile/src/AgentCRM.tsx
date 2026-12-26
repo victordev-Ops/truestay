@@ -18,8 +18,12 @@ import {
 } from "@truestay/data-access";
 import {
   AGENT_CLIENT_STAGES,
+  AGENT_WORKSPACE_SECTIONS,
   CLIENT_INTERACTION_TYPES,
+  buildMonthCalendar,
   inspectionBookingDisplayStatus,
+  localDateKeyFromDateTime,
+  whatsappPhoneHref,
   type AgentClientStage,
   type ClientInteractionType,
   type InspectionBookingDisplayStatus,
@@ -27,6 +31,7 @@ import {
 } from "@truestay/types";
 import { CustomSelect } from "./CustomSelect";
 import { CheckShieldIcon, MapPinIcon, PlusIcon, SearchIcon } from "./icons";
+import { InspectionActivityWorkspace } from "./InspectionActivityWorkspace";
 
 type InspectionFilter = "all" | InspectionBookingDisplayStatus;
 
@@ -120,6 +125,14 @@ export function AgentCRM({
   const [bookingFormError, setBookingFormError] = useState("");
   const [busyBookingId, setBusyBookingId] = useState<string | null>(null);
   const [bookingActionError, setBookingActionError] = useState("");
+  const [calendarMonth, setCalendarMonth] = useState(() => {
+    const today = new Date();
+    return new Date(today.getFullYear(), today.getMonth(), 1);
+  });
+  const [selectedCalendarDay, setSelectedCalendarDay] = useState<string | null>(null);
+  const [interactionSearch, setInteractionSearch] = useState("");
+  const [interactionTypeFilter, setInteractionTypeFilter] = useState<"all" | ClientInteractionType>("all");
+  const [historyClientId, setHistoryClientId] = useState("");
 
   const loadCrm = useCallback(async () => {
     setLoading(true);
@@ -184,8 +197,39 @@ export function AgentCRM({
         ),
       }))
       .filter((item) => inspectionFilter === "all" || item.displayStatus === inspectionFilter)
+      .filter(
+        (item) =>
+          !selectedCalendarDay ||
+          localDateKeyFromDateTime(item.booking.scheduled_at) === selectedCalendarDay,
+      )
       .sort((a, b) => a.booking.scheduled_at.localeCompare(b.booking.scheduled_at));
-  }, [bookings, inspectionFilter]);
+  }, [bookings, inspectionFilter, selectedCalendarDay]);
+
+  const calendarCells = useMemo(
+    () => buildMonthCalendar(calendarMonth.getFullYear(), calendarMonth.getMonth()),
+    [calendarMonth],
+  );
+
+  const bookingsByDay = useMemo(() => {
+    const counts = new Map<string, number>();
+    for (const booking of bookings) {
+      const key = localDateKeyFromDateTime(booking.scheduled_at);
+      if (key) counts.set(key, (counts.get(key) ?? 0) + 1);
+    }
+    return counts;
+  }, [bookings]);
+
+  const filteredInteractions = useMemo(() => {
+    const query = interactionSearch.trim().toLowerCase();
+    return interactions.filter((interaction) => {
+      if (interactionTypeFilter !== "all" && interaction.interaction_type !== interactionTypeFilter) {
+        return false;
+      }
+      if (!query) return true;
+      const clientName = clients.find((item) => item.id === interaction.client_id)?.full_name ?? "";
+      return `${clientName} ${interaction.summary}`.toLowerCase().includes(query);
+    });
+  }, [clients, interactionSearch, interactionTypeFilter, interactions]);
 
   const inspectionCounts = useMemo(() => {
     const now = new Date();
@@ -399,6 +443,41 @@ export function AgentCRM({
 
   return (
     <>
+      <section className="ws-section agent-dashboard" id="agent-dashboard" aria-labelledby="agent-dashboard-title">
+        <div className="ws-section-head">
+          <div>
+            <p className="eyebrow">DASHBOARD OVERVIEW</p>
+            <h2 id="agent-dashboard-title">Your workspace at a glance</h2>
+            <p>Monitor leads, appointments, follow-ups and listings from one place.</p>
+          </div>
+          <button type="button" className="btn btn-primary btn-sm" onClick={() => { openAddClient(); document.getElementById("agent-clients")?.scrollIntoView({ behavior: "smooth" }); }}>
+            <PlusIcon width={15} height={15} />
+            Add client
+          </button>
+        </div>
+        <div className="ws-stats agent-dashboard-stats">
+          <div className="ws-stat"><span>Clients &amp; leads</span><strong>{clients.length}</strong></div>
+          <div className="ws-stat"><span>Active clients</span><strong>{stageCounts.active}</strong></div>
+          <div className="ws-stat"><span>Upcoming inspections</span><strong>{inspectionCounts.upcoming + inspectionCounts.pending + inspectionCounts.confirmed}</strong></div>
+          <div className="ws-stat"><span>Interactions logged</span><strong>{interactions.length}</strong></div>
+          <div className="ws-stat"><span>Listings</span><strong>{properties.length}</strong></div>
+          <div className="ws-stat"><span>Published listings</span><strong>{properties.filter((item) => item.status === "published").length}</strong></div>
+        </div>
+        <nav className="agent-section-nav" aria-label="Agent workspace sections">
+          {AGENT_WORKSPACE_SECTIONS.map((section) => (
+            <a key={section.id} href={`#agent-${section.id}`} className="agent-section-link">
+              {section.label}
+            </a>
+          ))}
+        </nav>
+        <div className="agent-quick-actions">
+          <button type="button" className="btn btn-secondary btn-sm" onClick={() => { setBookingFormOpen(true); setBookingFormError(""); document.getElementById("agent-inspections")?.scrollIntoView({ behavior: "smooth" }); }}>
+            Book inspection
+          </button>
+          <a className="btn btn-secondary btn-sm" href="#agent-interactions">Log client interaction</a>
+        </div>
+      </section>
+
       <section className="ws-section" id="agent-clients" aria-labelledby="agent-clients-title">
         <div className="ws-section-head">
           <div>
@@ -542,6 +621,7 @@ export function AgentCRM({
               const stageLabel =
                 AGENT_CLIENT_STAGES.find((stage) => stage.value === item.stage)?.label ??
                 item.stage;
+              const whatsappHref = whatsappPhoneHref(item.phone);
               return (
                 <article className="agent-client-card" key={item.id}>
                   <div className="agent-client-head">
@@ -550,6 +630,9 @@ export function AgentCRM({
                       <span className="ws-pill ws-pill-muted">{stageLabel}</span>
                     </div>
                     <div className="agent-card-actions">
+                      {item.phone && <a className="btn btn-secondary btn-sm" href={`tel:${item.phone}`}>Call</a>}
+                      {whatsappHref && <a className="btn btn-secondary btn-sm" href={whatsappHref} target="_blank" rel="noreferrer">WhatsApp</a>}
+                      {item.email && <a className="btn btn-secondary btn-sm" href={`mailto:${item.email}`}>Email</a>}
                       <button
                         type="button"
                         className="btn btn-secondary btn-sm"
@@ -803,6 +886,40 @@ export function AgentCRM({
           ))}
         </div>
 
+        <div className="agent-calendar-card" aria-label="Inspection calendar">
+          <div className="agent-calendar-head">
+            <button type="button" className="btn btn-secondary btn-sm" onClick={() => setCalendarMonth((current) => new Date(current.getFullYear(), current.getMonth() - 1, 1))} aria-label="Previous month">‹</button>
+            <strong>{calendarMonth.toLocaleDateString("en-NG", { month: "long", year: "numeric" })}</strong>
+            <button type="button" className="btn btn-secondary btn-sm" onClick={() => setCalendarMonth((current) => new Date(current.getFullYear(), current.getMonth() + 1, 1))} aria-label="Next month">›</button>
+          </div>
+          <div className="agent-calendar-weekdays" aria-hidden="true">
+            {["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"].map((day) => <span key={day}>{day}</span>)}
+          </div>
+          <div className="agent-calendar-grid" role="group" aria-label="Days with inspection appointments">
+            {calendarCells.map((cell) => {
+              const count = bookingsByDay.get(cell.key) ?? 0;
+              const selected = selectedCalendarDay === cell.key;
+              return (
+                <button
+                  key={cell.key}
+                  type="button"
+                  className={`agent-calendar-day${cell.inMonth ? "" : " is-outside"}${selected ? " is-selected" : ""}${count > 0 ? " has-bookings" : ""}`}
+                  aria-pressed={selected}
+                  aria-label={`${cell.key}${count ? `, ${count} inspection${count === 1 ? "" : "s"}` : ", no inspections"}`}
+                  onClick={() => setSelectedCalendarDay((current) => (current === cell.key ? null : cell.key))}
+                >
+                  <span>{cell.day}</span>
+                  {count > 0 && <small>{count}</small>}
+                </button>
+              );
+            })}
+          </div>
+          <div className="agent-calendar-foot">
+            <span>{selectedCalendarDay ? `Showing inspections on ${selectedCalendarDay}` : "Select a day to filter appointments."}</span>
+            {selectedCalendarDay && <button type="button" className="ws-cap-link" onClick={() => setSelectedCalendarDay(null)}>Show all days</button>}
+          </div>
+        </div>
+
         {loading ? (
           <p className="ws-discovery-empty" role="status">
             Loading inspections…
@@ -840,7 +957,7 @@ export function AgentCRM({
                     </span>
                   </div>
                   {booking.notes && <p className="agent-client-notes">{booking.notes}</p>}
-                  {booking.tenant_user_id && <p className="ws-note-card">Tenant request · {booking.workflow_state.replaceAll("_", " ")}. Open the property listing to manage the request.</p>}
+                  {booking.tenant_user_id && <div className="agent-card-actions"><span className="ws-note-card">Tenant request · {booking.workflow_state.replaceAll("_", " ")}</span><a className="btn btn-secondary btn-sm" href="#inspection-activity-requests">Manage request below</a></div>}
                   <div className="agent-card-actions">
                     {!booking.tenant_user_id && statusValue === "pending" && (
                       <>
@@ -907,6 +1024,88 @@ export function AgentCRM({
           <p className="ws-note-card">
             Past pending bookings need your review. Confirm or cancel them from the list.
           </p>
+        )}
+        <InspectionActivityWorkspace client={client} userId={userId} embedded />
+      </section>
+
+      <section className="ws-section" id="agent-interactions" aria-labelledby="agent-interactions-title">
+        <div className="ws-section-head">
+          <div>
+            <p className="eyebrow">CLIENT INTERACTION HISTORY</p>
+            <h2 id="agent-interactions-title">Interaction history</h2>
+            <p>Calls, WhatsApp chats, meetings and notes recorded for your clients.</p>
+          </div>
+          <span className="ws-pill ws-pill-muted">{interactions.length} entries</span>
+        </div>
+        <div className="agent-crm-toolbar">
+          <label className="agent-search">
+            <SearchIcon width={16} height={16} />
+            <span className="sr-only">Search interaction history</span>
+            <input type="search" value={interactionSearch} onChange={(event) => setInteractionSearch(event.target.value)} placeholder="Search client or interaction summary" />
+          </label>
+          <CustomSelect
+            value={interactionTypeFilter}
+            options={[{ value: "all", label: `All types (${interactions.length})` }, ...INTERACTION_TYPE_OPTIONS]}
+            onChange={(value) => setInteractionTypeFilter(value as "all" | ClientInteractionType)}
+            ariaLabel="Filter interactions by type"
+            className="agent-stage-select"
+          />
+        </div>
+        <form
+          className="agent-form-card"
+          onSubmit={(event) => {
+            if (!historyClientId) {
+              event.preventDefault();
+              setInteractionError("Choose a client before logging an interaction.");
+              return;
+            }
+            void submitInteraction(event, historyClientId);
+          }}
+        >
+          <div className="agent-form-head"><h3>Record an interaction</h3></div>
+          {interactionError && <p className="ws-banner ws-banner-error" role="alert">{interactionError}</p>}
+          <div className="agent-form-grid">
+            <label>
+              <span>Client</span>
+              <CustomSelect value={historyClientId} options={clientOptions} onChange={setHistoryClientId} placeholder="Choose a client" ariaLabel="Interaction client" />
+            </label>
+            <label>
+              <span>Interaction type</span>
+              <CustomSelect value={interactionType} options={INTERACTION_TYPE_OPTIONS} onChange={(value) => setInteractionType(value as ClientInteractionType)} ariaLabel="Interaction type" />
+            </label>
+            <label className="agent-form-wide">
+              <span>Summary</span>
+              <input value={interactionSummary} onChange={(event) => { setInteractionSummary(event.target.value); setInteractionError(""); }} maxLength={1000} required placeholder="e.g. Called about 2-bedroom in Lekki" />
+            </label>
+          </div>
+          <button type="submit" className="btn btn-primary btn-sm" disabled={savingInteraction}>
+            {savingInteraction ? "Saving interaction…" : "Log interaction"}
+          </button>
+        </form>
+        {loading ? (
+          <p className="ws-discovery-empty" role="status">Loading interaction history…</p>
+        ) : filteredInteractions.length > 0 ? (
+          <ul className="agent-interaction-list agent-history-list">
+            {filteredInteractions.map((interaction) => {
+              const clientName = clients.find((item) => item.id === interaction.client_id)?.full_name ?? "Deleted client";
+              const typeLabel = CLIENT_INTERACTION_TYPES.find((type) => type.value === interaction.interaction_type)?.label ?? interaction.interaction_type;
+              return (
+                <li key={interaction.id}>
+                  <div className="agent-history-head">
+                    <strong>{clientName}</strong>
+                    <span className="ws-pill ws-pill-muted">{typeLabel}</span>
+                  </div>
+                  <p>{interaction.summary}</p>
+                  <time dateTime={interaction.occurred_at}>{formatDateTime(interaction.occurred_at)}</time>
+                </li>
+              );
+            })}
+          </ul>
+        ) : (
+          <div className="sd-empty">
+            <strong>{interactions.length === 0 ? "No interactions logged yet" : "No interactions match this filter"}</strong>
+            <p>Record calls, WhatsApp conversations, meetings and notes to keep client follow-ups organised.</p>
+          </div>
         )}
       </section>
     </>

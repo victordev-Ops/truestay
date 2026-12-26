@@ -1,12 +1,21 @@
 import { useEffect, useRef, useState } from "react";
+import { searchNigeriaAddresses } from "@truestay/data-access";
+import {
+  isValidCoordinates,
+  isInNigeria,
+  normalizeLocationQuery,
+  type AddressSuggestion,
+  type LocationPoint,
+} from "@truestay/types";
 
-type Coordinates = { lat: number; lng: number };
+type Coordinates = LocationPoint;
 type LeafletLatLng = { lat: number; lng: number };
 type LeafletMarker = {
   setLatLng(point: Coordinates): LeafletMarker;
   on(event: string, callback: () => void): LeafletMarker;
   getLatLng(): LeafletLatLng;
   addTo(map: LeafletMap): LeafletMarker;
+  remove(): void;
 };
 type LeafletMap = {
   setView(point: Coordinates, zoom: number): LeafletMap;
@@ -28,7 +37,6 @@ declare global { interface Window { L?: LeafletApi } }
 
 const LEAFLET_CSS = "https://unpkg.com/leaflet@1.9.4/dist/leaflet.css";
 const LEAFLET_JS = "https://unpkg.com/leaflet@1.9.4/dist/leaflet.js";
-const OSM_TILES = "https://tile.openstreetmap.org/{z}/{x}/{y}.png";
 let leafletLoader: Promise<LeafletApi> | null = null;
 
 function loadLeaflet(): Promise<LeafletApi> {
@@ -51,36 +59,7 @@ function loadLeaflet(): Promise<LeafletApi> {
   return leafletLoader;
 }
 
-function isInNigeria(point: Coordinates) {
-  return point.lat >= 4.2 && point.lat <= 13.9 && point.lng >= 2.6 && point.lng <= 14.8;
-}
-
-type AddressSuggestion = { address: string; point: Coordinates };
-
-async function searchNigeriaAddress(query: string, signal?: AbortSignal): Promise<AddressSuggestion[]> {
-  const params = new URLSearchParams({
-    q: query, limit: "6", lang: "en", lat: "9.082", lon: "8.6753",
-    bbox: "2.6,4.2,14.8,13.9",
-  });
-  const response = await fetch(`https://photon.komoot.io/api/?${params.toString()}`, {
-    headers: { Accept: "application/geo+json" }, signal,
-  });
-  if (!response.ok) throw new Error(`Address suggestions are temporarily unavailable (${response.status}).`);
-  const payload = await response.json() as { features?: Array<{
-    geometry?: { coordinates?: [number, number] };
-    properties?: Record<string, unknown>;
-  }> };
-  return (payload.features ?? []).flatMap((feature) => {
-    const coordinates = feature.geometry?.coordinates;
-    const props = feature.properties ?? {};
-    const point = coordinates ? { lng: Number(coordinates[0]), lat: Number(coordinates[1]) } : null;
-    if (!point || !isInNigeria(point) || String(props.country ?? "").toLowerCase() !== "nigeria") return [];
-    const address = [props.name, props.street, props.district, props.city, props.state, props.country]
-      .filter((value): value is string => typeof value === "string" && value.trim().length > 0)
-      .filter((value, index, all) => all.indexOf(value) === index).join(", ");
-    return address ? [{ address, point: { lat: point.lat, lng: point.lng } }] : [];
-  });
-}
+type PreviewLocation = { point: Coordinates; address?: string };
 
 export function LocationPicker({
   address, latitude, longitude, areaHint, onAddressChange, onCoordinatesChange,
@@ -93,46 +72,147 @@ export function LocationPicker({
   onCoordinatesChange: (latitude: number | null, longitude: number | null) => void;
 }) {
   const mapRef = useRef<HTMLDivElement | null>(null);
+  const leafletRef = useRef<LeafletApi | null>(null);
   const mapInstance = useRef<LeafletMap | null>(null);
-  const markerInstance = useRef<LeafletMarker | null>(null);
+  const marker = useRef<LeafletMarker | null>(null);
   const addressChangeRef = useRef(onAddressChange);
   const coordinatesChangeRef = useRef(onCoordinatesChange);
-  const lastSearchAt = useRef(0);
-  const selectedSuggestion = useRef("");
-  const resizeObserverRef = useRef<ResizeObserver | null>(null);
+  const previewRef = useRef<PreviewLocation | null>(null);
+  const selectedSuggestionRef = useRef("");
+  const hasEditedAddressRef = useRef(false);
+  const searchSeqRef = useRef(0);
+  const activeControllerRef = useRef<AbortController | null>(null);
+  const resizeCleanupRef = useRef<(() => void) | null>(null);
+  const [preview, setPreviewState] = useState<PreviewLocation | null>(null);
   const [mapError, setMapError] = useState("");
+  const [mapStatus, setMapStatus] = useState("Loading map…");
   const [mapReady, setMapReady] = useState(false);
   const [searching, setSearching] = useState(false);
-  const [suggestions, setSuggestions] = useState<Array<{ address: string; point: Coordinates }>>([]);
+  const [searchError, setSearchError] = useState("");
+  const [searchNotice, setSearchNotice] = useState("");
+  const [suggestions, setSuggestions] = useState<AddressSuggestion[]>([]);
 
   useEffect(() => {
     addressChangeRef.current = onAddressChange;
     coordinatesChangeRef.current = onCoordinatesChange;
   }, [onAddressChange, onCoordinatesChange]);
 
+  function ensureMarker(point: Coordinates): LeafletMarker | null {
+    const L = leafletRef.current;
+    const map = mapInstance.current;
+    if (!L || !map) return null;
+    if (!marker.current) {
+      const created = L.marker(point, { draggable: true }).addTo(map);
+      created.on("dragend", () => {
+        const moved = created.getLatLng();
+        const next: PreviewLocation = {
+          point: { lat: moved.lat, lng: moved.lng },
+          address: previewRef.current?.address,
+        };
+        previewRef.current = next;
+        setPreviewState(next);
+        setSearchError("");
+        setSearchNotice("Pin moved. Confirm this location to save it.");
+      });
+      marker.current = created;
+    } else {
+      marker.current.setLatLng(point);
+    }
+    return marker.current;
+  }
+
+  function removeMarker() {
+    marker.current?.remove();
+    marker.current = null;
+  }
+
+  function applyPreview(next: PreviewLocation) {
+    const point = { lat: next.point.lat, lng: next.point.lng };
+    const normalized: PreviewLocation = { point, address: next.address };
+    previewRef.current = normalized;
+    setPreviewState(normalized);
+    setSearchError("");
+    ensureMarker(point);
+    mapInstance.current?.setView(point, 16);
+  }
+
+  function clearPreview(options: { resetMarker?: boolean } = {}) {
+    previewRef.current = null;
+    setPreviewState(null);
+    if (options.resetMarker) {
+      if (latitude !== null && longitude !== null && isValidCoordinates({ lat: latitude, lng: longitude })) {
+        ensureMarker({ lat: latitude, lng: longitude });
+      } else {
+        removeMarker();
+      }
+    }
+  }
+
+  function confirmPreview() {
+    const current = previewRef.current;
+    if (!current || !isValidCoordinates(current.point)) return;
+    if (current.address) {
+      selectedSuggestionRef.current = current.address;
+      addressChangeRef.current(current.address);
+    }
+    coordinatesChangeRef.current(current.point.lat, current.point.lng);
+    previewRef.current = null;
+    setPreviewState(null);
+    setSuggestions([]);
+    setSearchNotice("");
+    setSearchError("");
+    setMapError("");
+    ensureMarker(current.point);
+  }
+
+  async function executeSearch(query: string, controller: AbortController, sequence: number) {
+    setSearching(true);
+    setSearchError("");
+    setSearchNotice("");
+    try {
+      const result = await searchNigeriaAddresses(query, { signal: controller.signal });
+      if (controller.signal.aborted || sequence !== searchSeqRef.current) return;
+      setSuggestions(result.suggestions);
+      if (result.suggestions.length === 0) {
+        setSearchNotice("No matching Nigerian address found. Try a nearby landmark or place the pin manually on the map.");
+      } else {
+        applyPreview({ point: result.suggestions[0].point, address: result.suggestions[0].address });
+        setSearchNotice("Best match previewed on the map. Confirm it to use this location.");
+      }
+    } catch (cause) {
+      if (controller.signal.aborted || sequence !== searchSeqRef.current) return;
+      if (cause instanceof Error && cause.name === "AbortError") return;
+      setSuggestions([]);
+      setSearchError(cause instanceof Error ? cause.message : "Address suggestions could not be loaded. Check your connection or place the pin manually.");
+    } finally {
+      if (sequence === searchSeqRef.current && !controller.signal.aborted) setSearching(false);
+    }
+  }
+
   useEffect(() => {
-    const query = address.trim();
-    if (query.length < 3 || selectedSuggestion.current === query) {
-      if (selectedSuggestion.current === query) selectedSuggestion.current = "";
+    if (!hasEditedAddressRef.current) return;
+    const query = normalizeLocationQuery(address);
+    if (query.length < 3 || selectedSuggestionRef.current === address.trim()) {
+      if (selectedSuggestionRef.current === address.trim()) selectedSuggestionRef.current = "";
       setSuggestions([]);
       setSearching(false);
+      setSearchError("");
+      setSearchNotice("");
       return;
     }
     const controller = new AbortController();
+    const sequence = ++searchSeqRef.current;
     const timer = window.setTimeout(() => {
-      setSearching(true);
-      setMapError("");
-      void searchNigeriaAddress(query, controller.signal)
-        .then((results) => { if (!controller.signal.aborted) setSuggestions(results); })
-        .catch((cause) => {
-          if (!controller.signal.aborted) {
-            setSuggestions([]);
-            setMapError(cause instanceof Error ? cause.message : "Address suggestions could not be loaded.");
-          }
-        })
-        .finally(() => { if (!controller.signal.aborted) setSearching(false); });
-    }, 550);
-    return () => { window.clearTimeout(timer); controller.abort(); };
+      activeControllerRef.current = controller;
+      void executeSearch(query, controller, sequence);
+    }, 450);
+    return () => {
+      window.clearTimeout(timer);
+      if (activeControllerRef.current === controller) activeControllerRef.current = null;
+      controller.abort();
+    };
+    // Autocomplete runs only when the user edits the address.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [address]);
 
   useEffect(() => {
@@ -140,20 +220,34 @@ export function LocationPicker({
     let createdMap: LeafletMap | null = null;
     void loadLeaflet().then((L) => {
       if (!active || !mapRef.current) return;
-      const initial = latitude !== null && longitude !== null ? { lat: latitude, lng: longitude } : { lat: 9.082, lng: 8.6753 };
-      const map = L.map(mapRef.current, { scrollWheelZoom: true }).setView(initial, latitude !== null ? 16 : 6);
+      leafletRef.current = L;
+      const hasPoint = isValidCoordinates({ lat: latitude, lng: longitude });
+      const initial = hasPoint ? { lat: Number(latitude), lng: Number(longitude) } : { lat: 9.082, lng: 8.6753 };
+      const map = L.map(mapRef.current, { scrollWheelZoom: true }).setView(initial, hasPoint ? 16 : 6);
       createdMap = map;
+      mapInstance.current = map;
+      map.on("click", (event) => {
+        const next: PreviewLocation = {
+          point: { lat: event.latlng.lat, lng: event.latlng.lng },
+          address: previewRef.current?.address,
+        };
+        previewRef.current = next;
+        setPreviewState(next);
+        setSearchError("");
+        setSearchNotice("Pin placed on the map. Confirm this location to save it.");
+        ensureMarker(next.point);
+      });
+
       const addTileLayer = (index: number) => {
         if (!active || index >= 3) return;
         const sources = [
-          ["https://tile.openstreetmap.org/{z}/{x}/{y}.png", { maxZoom: 19, attribution: '&copy; OpenStreetMap contributors' }, "OpenStreetMap"],
-          ["https://{s}.basemaps.cartocdn.com/light_all/{z}/{x}/{y}{r}.png", { maxZoom: 20, subdomains: "abcd", attribution: '&copy; OpenStreetMap contributors &copy; CARTO' }, "CARTO"],
+          ["https://tile.openstreetmap.org/{z}/{x}/{y}.png", { maxZoom: 19, attribution: "&copy; OpenStreetMap contributors" }, "OpenStreetMap"],
+          ["https://{s}.basemaps.cartocdn.com/light_all/{z}/{x}/{y}{r}.png", { maxZoom: 20, subdomains: "abcd", attribution: "&copy; OpenStreetMap contributors &copy; CARTO" }, "CARTO"],
           ["https://server.arcgisonline.com/ArcGIS/rest/services/World_Street_Map/MapServer/tile/{z}/{y}/{x}", { maxZoom: 19, attribution: "Tiles &copy; Esri" }, "Esri"],
         ] as const;
         const [url, options, label] = sources[index];
         let loaded = false;
         let fallbackQueued = false;
-        // OSM blocks tile requests that arrive without a Referer.
         const layer = L.tileLayer(url, { referrerPolicy: "strict-origin-when-cross-origin", ...options });
         const tryFallback = () => {
           if (loaded || fallbackQueued || index >= 2 || !active) return;
@@ -165,85 +259,122 @@ export function LocationPicker({
             addTileLayer(index + 1);
           }, 800);
         };
-        layer.on("tileload", () => { loaded = true; setMapReady(true); });
+        layer.on("tileload", () => { loaded = true; setMapReady(true); setMapStatus("Map ready. Tap the map or drag the pin, then confirm the location."); });
         layer.on("tileerror", tryFallback);
         layer.addTo(map);
         if (index === 0) window.setTimeout(tryFallback, 4500);
       };
       addTileLayer(0);
-      const marker = L.marker(initial, { draggable: true }).addTo(map);
-      marker.on("dragend", () => {
-        const point = marker.getLatLng();
-        coordinatesChangeRef.current(point.lat, point.lng);
-      });
-      map.on("click", (event) => {
-        marker.setLatLng(event.latlng);
-        coordinatesChangeRef.current(event.latlng.lat, event.latlng.lng);
-      });
-      mapInstance.current = map;
-      markerInstance.current = marker;
-      window.setTimeout(() => map.invalidateSize(), 150);
-      resizeObserverRef.current = typeof ResizeObserver !== "undefined" && mapRef.current ? new ResizeObserver(() => map.invalidateSize()) : null;
-      if (resizeObserverRef.current && mapRef.current) resizeObserverRef.current.observe(mapRef.current);
-      setMapReady(true);
+
+      if (previewRef.current) {
+        const pending = previewRef.current;
+        ensureMarker(pending.point);
+        map.setView(pending.point, 16);
+      } else if (hasPoint) {
+        ensureMarker({ lat: Number(latitude), lng: Number(longitude) });
+      }
+
+      const invalidate = () => map.invalidateSize();
+      window.requestAnimationFrame(invalidate);
+      const initialResizeTimer = window.setTimeout(invalidate, 250);
+      const resizeObserver = typeof ResizeObserver !== "undefined" ? new ResizeObserver(invalidate) : null;
+      if (resizeObserver && mapRef.current) resizeObserver.observe(mapRef.current);
+      window.addEventListener("resize", invalidate);
+      window.addEventListener("orientationchange", invalidate);
+      window.visualViewport?.addEventListener("resize", invalidate);
+      resizeCleanupRef.current = () => {
+        window.clearTimeout(initialResizeTimer);
+        resizeObserver?.disconnect();
+        window.removeEventListener("resize", invalidate);
+        window.removeEventListener("orientationchange", invalidate);
+        window.visualViewport?.removeEventListener("resize", invalidate);
+      };
+      setMapStatus("Tap the map or drag the pin to preview the exact location. Search an address above.");
       setMapError("");
     }).catch((error: unknown) => {
-      if (active) setMapError(error instanceof Error ? error.message : "The map could not load.");
+      if (!active) return;
+      setMapStatus("Map unavailable");
+      setMapError(error instanceof Error ? error.message : "The map could not load.");
     });
     return () => {
       active = false;
-      resizeObserverRef.current?.disconnect();
-      resizeObserverRef.current = null;
+      resizeCleanupRef.current?.();
+      resizeCleanupRef.current = null;
       createdMap?.remove();
       mapInstance.current = null;
-      markerInstance.current = null;
+      marker.current = null;
+      leafletRef.current = null;
     };
-    // Initial coordinates are read once on mount.
+    // Map initialises once; coordinate updates are applied through explicit preview/confirm handlers.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  function applyPoint(point: Coordinates) {
-    markerInstance.current?.setLatLng(point);
-    mapInstance.current?.setView(point, 16);
-    coordinatesChangeRef.current(point.lat, point.lng);
+  useEffect(() => {
+    if (!mapInstance.current || previewRef.current) return;
+    if (latitude !== null && longitude !== null && isValidCoordinates({ lat: latitude, lng: longitude })) {
+      ensureMarker({ lat: latitude, lng: longitude });
+    } else if (latitude === null && longitude === null) {
+      removeMarker();
+    }
+  }, [latitude, longitude]);
+
+  function handleAddressInput(value: string) {
+    hasEditedAddressRef.current = true;
+    selectedSuggestionRef.current = "";
+    setSuggestions([]);
+    setSearchNotice("");
+    setSearchError("");
+    onAddressChange(value);
+    if ((latitude !== null || longitude !== null) && value.trim() !== address.trim()) {
+      coordinatesChangeRef.current(null, null);
+    }
+    if (previewRef.current) clearPreview({ resetMarker: true });
   }
 
-  async function searchAddress() {
-    const query = address.trim();
-    if (query.length < 3) { setMapError("Enter at least 3 characters to search."); return; }
-    if (Date.now() - lastSearchAt.current < 1100) { setMapError("Please wait a moment before searching again."); return; }
-    lastSearchAt.current = Date.now();
-    setSearching(true); setMapError("");
-    try {
-      const results = await searchNigeriaAddress(query);
-      setSuggestions(results);
-      if (!results.length) setMapError("No matching Nigerian address found. Try a landmark or place the pin manually.");
-    } catch (error) { setMapError(error instanceof Error ? error.message : "Address search failed."); }
-    finally { setSearching(false); }
+  function startManualSearch() {
+    const query = normalizeLocationQuery(address);
+    if (query.length < 3) {
+      setSearchError("Enter at least 3 characters to search for an address.");
+      return;
+    }
+    activeControllerRef.current?.abort();
+    const controller = new AbortController();
+    const sequence = ++searchSeqRef.current;
+    activeControllerRef.current = controller;
+    setSuggestions([]);
+    setSearchNotice("");
+    void executeSearch(query, controller, sequence);
   }
 
   function useMyLocation() {
-    if (!navigator.geolocation) { setMapError("Location is not supported by this browser."); return; }
+    if (!navigator.geolocation) {
+      setMapError("Location is not supported on this device.");
+      return;
+    }
     navigator.geolocation.getCurrentPosition((position) => {
       const point = { lat: position.coords.latitude, lng: position.coords.longitude };
-      if (!isInNigeria(point)) { setMapError("Your current location appears outside Nigeria. Search for the property or move the pin."); return; }
-      applyPoint(point);
+      if (!isInNigeria(point)) {
+        setMapError("Your current location appears outside Nigeria. Search for the property or place the pin manually.");
+        return;
+      }
+      applyPreview({ point });
+      setSearchNotice("Current location previewed on the map. Confirm it to use this pin.");
       setMapError("");
-    }, () => setMapError("We couldn't access your location. Check browser location permission."), {
+    }, () => setMapError("We couldn't access your location. Check location permission."), {
       enableHighAccuracy: true, timeout: 12000, maximumAge: 0,
     });
   }
 
-  function updateLatitude(value: string) {
-    if (!value.trim()) { if (longitude === null) onCoordinatesChange(null, null); return; }
-    const parsed = Number(value);
-    if (Number.isFinite(parsed) && parsed >= -90 && parsed <= 90) onCoordinatesChange(parsed, longitude);
+  function clearPin() {
+    selectedSuggestionRef.current = "";
+    clearPreview();
+    removeMarker();
+    coordinatesChangeRef.current(null, null);
+    setSuggestions([]);
+    setSearchNotice("");
   }
-  function updateLongitude(value: string) {
-    if (!value.trim()) { if (latitude === null) onCoordinatesChange(null, null); return; }
-    const parsed = Number(value);
-    if (Number.isFinite(parsed) && parsed >= -180 && parsed <= 180) onCoordinatesChange(latitude, parsed);
-  }
+
+  const hasConfirmedPin = latitude !== null && longitude !== null;
 
   return (
     <div className="m-lf-location">
@@ -251,42 +382,60 @@ export function LocationPicker({
         Exact property address <span>Private</span>
         <input
           type="text" value={address} maxLength={500}
-          placeholder="Search or enter street, estate and neighbourhood"
+          placeholder="Search street, estate, neighbourhood, LGA or village in Nigeria"
           autoComplete="street-address"
-          onChange={(event) => { selectedSuggestion.current = ""; onAddressChange(event.target.value); }}
-          onKeyDown={(event) => { if (event.key === "Enter") { event.preventDefault(); void searchAddress(); } }}
+          role="combobox"
+          aria-autocomplete="list"
+          aria-expanded={suggestions.length > 0}
+          aria-controls="m-lf-location-suggestions"
+          onChange={(event) => handleAddressInput(event.target.value)}
+          onKeyDown={(event) => { if (event.key === "Enter") { event.preventDefault(); startManualSearch(); } }}
         />
       </label>
-      {suggestions.length > 0 && <div className="m-lf-location-suggestions" role="listbox" aria-label="Address suggestions">
-        {suggestions.map((item, index) => <button type="button" role="option" aria-selected="false" className="m-lf-location-suggestion" key={`${item.point.lat}-${item.point.lng}-${index}`} onClick={() => { selectedSuggestion.current = item.address; addressChangeRef.current(item.address); applyPoint(item.point); setSuggestions([]); setMapError(""); }}><strong>{item.address}</strong><span>Choose this result and set the map pin</span></button>)}
+      {searching && <p className="m-lf-hint" role="status" aria-live="polite">Searching Nigerian addresses…</p>}
+      {searchNotice && <p className="m-lf-hint" role="status">{searchNotice}</p>}
+      {searchError && <p className="m-lf-error" role="alert">{searchError}</p>}
+      {suggestions.length > 0 && <div className="m-lf-location-suggestions" id="m-lf-location-suggestions" role="listbox" aria-label="Address suggestions">
+        {suggestions.map((item, index) => <button
+          type="button" role="option" aria-selected={preview?.address === item.address}
+          className="m-lf-location-suggestion"
+          key={`${item.provider}-${item.point.lat}-${item.point.lng}-${index}`}
+          onClick={() => {
+            applyPreview({ point: item.point, address: item.address });
+            setSearchNotice("Location previewed on the map. Confirm it to use this address and pin.");
+          }}
+        >
+          <strong>{item.address}</strong><span>Preview this result on the map before confirming</span>
+        </button>)}
       </div>}
       <div className="m-lf-location-head">
-        <span>{latitude !== null && longitude !== null ? `Pin selected · ${latitude.toFixed(6)}, ${longitude.toFixed(6)}` : "No map pin selected yet"}</span>
-        <div className="m-lf-location-actions"><button type="button" className="m-lf-location-btn" onClick={() => void searchAddress()} disabled={searching}>{searching ? "Searching…" : "Search address"}</button><button type="button" className="m-lf-location-btn" onClick={useMyLocation}>Use my location</button></div>
+        <span>{mapStatus}</span>
+        <div className="m-lf-location-actions">
+          <button type="button" className="m-lf-location-btn" onClick={startManualSearch} disabled={searching}>{searching ? "Searching…" : "Search address"}</button>
+          <button type="button" className="m-lf-location-btn" onClick={useMyLocation}>Use my location</button>
+          {(hasConfirmedPin || preview) && <button type="button" className="m-lf-location-btn" onClick={clearPin}>Clear pin</button>}
+        </div>
       </div>
       <div ref={mapRef} className="m-lf-location-map" role="application" aria-label="Choose the property's exact location on the OpenStreetMap map" />
-      <div className="m-lf-field-grid">
-        <label className="m-lf-field">
-          Latitude
-          <input type="text" inputMode="decimal" value={latitude !== null ? String(latitude) : ""} placeholder="e.g. 6.447832" onChange={(event) => updateLatitude(event.target.value)} />
-        </label>
-        <label className="m-lf-field">
-          Longitude
-          <input type="text" inputMode="decimal" value={longitude !== null ? String(longitude) : ""} placeholder="e.g. 3.394112" onChange={(event) => updateLongitude(event.target.value)} />
-        </label>
-      </div>
-      <div className="m-lf-field-grid">
-        <button type="button" className="m-lf-location-btn" onClick={() => void searchAddress()} disabled={searching}>
-          {searching ? "Searching…" : "Search address"}
-        </button>
-        {(latitude !== null || longitude !== null) && (
-          <button type="button" className="m-lf-location-btn" onClick={() => onCoordinatesChange(null, null)}>Clear pin</button>
-        )}
-      </div>
+      {!mapReady && !mapError && <p className="m-lf-hint" role="status">Loading map…</p>}
       {mapError && <p className="m-lf-error" role="status">{mapError}</p>}
-      {!mapReady && !mapError && <p className="m-lf-hint">Loading OpenStreetMap…</p>}
+      {preview ? (
+        <div className="m-lf-location-preview" role="status" aria-live="polite">
+          <strong>Preview only — not saved until you confirm</strong>
+          {preview.address && <p>{preview.address}</p>}
+          <p>Latitude {preview.point.lat.toFixed(6)} · Longitude {preview.point.lng.toFixed(6)}</p>
+          <div className="m-lf-location-preview-actions">
+            <button type="button" className="m-lf-location-btn m-lf-location-confirm" onClick={confirmPreview}>Confirm this location</button>
+            <button type="button" className="m-lf-location-btn" onClick={() => clearPreview({ resetMarker: true })}>Cancel preview</button>
+          </div>
+        </div>
+      ) : hasConfirmedPin ? (
+        <p className="m-lf-hint">Confirmed pin · Latitude {latitude.toFixed(6)} · Longitude {longitude.toFixed(6)}</p>
+      ) : (
+        <p className="m-lf-hint">No map pin confirmed yet. Search an address or tap the map to preview a pin, then confirm it.</p>
+      )}
       <p className="m-lf-hint">
-        {areaHint ? `Area: ${areaHint}. ` : ""}Map data © OpenStreetMap contributors. Start typing at least 3 characters to see Nigerian address suggestions.
+        {areaHint ? `Area: ${areaHint}. ` : ""}Map data © OpenStreetMap contributors. Suggestions are verified for Nigeria. Start typing at least 3 characters for live suggestions.
       </p>
     </div>
   );

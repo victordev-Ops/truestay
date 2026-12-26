@@ -1131,7 +1131,7 @@ export function ListingFlowClient() {
 
                 <div className="lf-subsection lf-fees-section">
                   <h3 className="lf-subtitle">Inspection booking fee</h3>
-                  <p className="lf-field-note">Choose whether a tenant pays an inspection fee to the listing manager. TrueStay's separate fixed ₦1,000 commission is added after the appointment is accepted.</p>
+                  <p className="lf-field-note">Choose whether a tenant pays an inspection fee to the listing manager. TrueStay&apos;s separate fixed ₦1,000 commission is added after the appointment is accepted.</p>
                   <label className="lf-checkbox-row">
                     <input type="checkbox" checked={draft.inspectionFeeAvailable} disabled={publishing} onChange={(event) => updateDraft({ inspectionFeeAvailable: event.target.checked, inspectionFee: event.target.checked ? draft.inspectionFee : "" })} />
                     Inspection fee is available for this property
