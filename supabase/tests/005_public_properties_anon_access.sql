@@ -47,7 +47,7 @@ values (
 
 insert into public.properties (
   id, slug, created_by_user_id, owner_party_id, purpose, property_type,
-  title, description, price_minor, currency, state, city, status
+  title, description, price_minor, currency, state, city, status, published_at
 )
 values (
   '77777777-7777-7777-7777-777777777777',
@@ -62,7 +62,8 @@ values (
   'NGN',
   'Lagos State',
   'Lagos',
-  'published'
+  'published',
+  now()
 );
 
 reset role;
